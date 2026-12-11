@@ -1,0 +1,17 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# 本地数据集与评测产物（体积大，不进 Git）
+data/
+evals/reports/
+
+# 本地环境变量（含密钥，绝不入库）
+.env

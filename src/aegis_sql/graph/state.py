@@ -1,0 +1,96 @@
+"""LangGraph 主图与子图的状态定义。
+
+状态就是“图在节点之间传递的那份数据”；reducer 决定多个节点同时写同一字段时怎么合并。
+"""
+
+from __future__ import annotations
+
+import operator
+from typing import Annotated, Any, TypedDict
+
+from langchain_core.messages import AnyMessage
+from langgraph.graph.message import add_messages
+
+
+class SQLCandidate(TypedDict, total=False):
+    """一条候选 SQL 及其来源信息。用 TypedDict 而不是 dataclass，便于 checkpoint 序列化。"""
+
+    strategy: str        # 生成策略：decompose / execution_plan / ...
+    sql: str
+    rationale: str       # 生成理由
+    score: float
+    valid: bool
+    error: str | None
+
+
+class AgentState(TypedDict, total=False):
+    """主图状态。
+    说明:
+      ├─ messages 用 add_messages reducer（追加并按 id 去重）
+      ├─ candidate_sqls 用 operator.add（多个 SQL Worker 并行写入需要归约合并）
+      └─ 其余字段为普通覆盖语义（后写的节点覆盖前值）
+    """
+
+    messages: Annotated[list[AnyMessage], add_messages]
+
+    db_id: str
+    user_query: str
+    rewritten_query: str
+    evidence: str  # 题目自带的业务口径说明（BIRD 的 evidence 字段）   # 改写后的问题
+
+    recalled_knowledge: list[str]  # 检索到的参考知识
+    clarified_rules: list[str]    # 经过理解和整理后，可以用于 SQL 生成的明确规则
+
+    linked_schema: str            # 保存与用户问题相关的数据库结构信息
+    value_hints: dict[str, list[str]] # 与问题相关的值提示
+
+    candidate_sqls: Annotated[list[SQLCandidate], operator.add]
+    selected_sql: str
+
+    guardrail_passed: bool         #  表示 SQL 是否通过安全检查
+    high_risk_reason: str | None   # 记录 SQL 被判断为高风险的原因
+    hitl_approved: bool            # 人工审批结果（HITL 恢复后写入）
+    exec_result: dict[str, Any]
+    exec_error: str | None
+    retry_count: int
+
+    insight_summary: str        # 保存对查询结果的自然语言总结
+    echarts_option: dict[str, Any] | None  # 保存用于可视化的 ECharts 配置
+
+
+class SchemaState(TypedDict, total=False):
+    """Schema & Value RAG 子图的私有状态：中间噪声不污染主图 checkpoint。"""
+
+    db_id: str
+    question: str
+    tables: list[str]
+    value_hints: dict[str, list[str]]
+    linked_schema: str
+    debug: dict[str, Any]
+
+
+def new_state(db_id: str, user_query: str, evidence: str = "") -> AgentState:
+    """构造一次问答的初始状态，避免各调用方各自拼字典。
+    输入: db_id（目标库）, user_query（用户原话）, evidence（业务口径说明，可空）
+    输出: AgentState 初始值（候选列表为空、重试计数为 0）
+    """
+    return AgentState(
+        db_id=db_id,
+        user_query=user_query,
+        rewritten_query=user_query.strip(),
+        evidence=(evidence or "").strip(),
+        recalled_knowledge=[],
+        clarified_rules=[],
+        linked_schema="",
+        value_hints={},
+        candidate_sqls=[],
+        selected_sql="",
+        guardrail_passed=False,
+        high_risk_reason=None,
+        hitl_approved=False,
+        exec_result={},
+        exec_error=None,
+        retry_count=0,
+        insight_summary="",
+        echarts_option=None,
+    )

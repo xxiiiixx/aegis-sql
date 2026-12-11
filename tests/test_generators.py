@@ -1,0 +1,91 @@
+"""3.3 多路 SQL 生成与优选的测试（全部用假模型，零 API 消耗）。"""
+
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+
+from aegis_sql.graph.builder import build_graph
+from aegis_sql.graph.nodes.generators import (
+    STRATEGIES,
+    build_worker_prompt,
+    extract_sql,
+    fanout_sql_workers,
+    make_selector,
+)
+from aegis_sql.graph.state import new_state
+
+pytestmark = __import__("pytest").mark.skipif(
+    not __import__("pathlib").Path("data/bird_mini_dev/minidev/MINIDEV/dev_tables.json").exists(),
+    reason="BIRD 数据未下载",
+)
+
+
+def test_extract_sql_handles_fences_and_plain_text():
+    """模型回复带 markdown 围栏或解释文字时，都要能抠出 SQL。"""
+    fenced = "\u0060\u0060\u0060sql\nSELECT 1\n\u0060\u0060\u0060"
+    assert extract_sql(fenced) == "SELECT 1"
+    assert extract_sql("SELECT 2;") == "SELECT 2"
+    assert extract_sql("好的，SQL 如下：\nSELECT 3") .endswith("SELECT 3")
+
+
+def test_fanout_creates_one_send_per_strategy():
+    """条件边应为每种策略派生一个 Send，并带上 Worker 需要的上下文。"""
+    state = {
+        "db_id": "california_schools",
+        "rewritten_query": "how many schools",
+        "linked_schema": "TABLE schools(...)",
+        "value_hints": {"County": ["Los Angeles"]},
+    }
+    sends = fanout_sql_workers(state)
+    assert len(sends) == len(STRATEGIES)
+    assert {s.arg["strategy"] for s in sends} == set(STRATEGIES)
+    assert all(s.arg["db_id"] == "california_schools" for s in sends)
+
+
+async def test_selector_prefers_valid_and_marks_risk():
+    """Selector 应过滤写操作：有合法候选时选它，全非法时标记高危。"""
+    selector = make_selector(limit=100)
+    good = await selector(
+        {"candidate_sqls": [{"strategy": "a", "sql": "SELECT COUNT(*) FROM schools"}]}
+    )
+    assert good["guardrail_passed"] is True
+    assert "LIMIT 100" in good["selected_sql"].upper()
+
+    bad = await selector({"candidate_sqls": [{"strategy": "a", "sql": "DELETE FROM schools"}]})
+    assert bad["guardrail_passed"] is False
+    assert bad["high_risk_reason"]
+
+
+async def test_graph_with_fake_llm_produces_candidates_and_selection():
+    """接上假模型后，主图应跑出两条候选并选出合法 SQL。"""
+    llm = GenericFakeChatModel(
+        messages=iter(
+            [
+                AIMessage(content="SELECT COUNT(*) FROM schools"),
+                AIMessage(content="SELECT COUNT(*) FROM satscores"),
+                AIMessage(content="该库共有若干所学校。"),
+            ]
+        )
+    )
+    graph = build_graph(llm=llm)
+    result = await graph.ainvoke(new_state("california_schools", "how many schools are there"))
+
+    assert len(result["candidate_sqls"]) == 2
+    assert result["selected_sql"]
+    assert result["guardrail_passed"] is True
+    assert "LIMIT" in result["selected_sql"].upper()
+    assert result["linked_schema"].startswith("-- 可用表结构 --")
+
+def test_worker_prompt_includes_evidence_only_when_present():
+    """有 evidence 时 Prompt 应带“业务口径”段；没有时不能出现空标题。"""
+    base = {"db_id": "california_schools", "rewritten_query": "q", "linked_schema": "TABLE t(a)"}
+    with_ev = build_worker_prompt({**base, "evidence": "rate = a / b * 100"}, "decompose")
+    assert "-- 业务口径 --" in with_ev and "rate = a / b * 100" in with_ev
+    without = build_worker_prompt({**base, "evidence": ""}, "decompose")
+    assert "-- 业务口径 --" not in without
+
+
+def test_fanout_carries_evidence_to_workers():
+    """Send payload 必须把 evidence 带给每个 Worker。"""
+    state = {"db_id": "california_schools", "rewritten_query": "q", "linked_schema": "", "value_hints": {}, "evidence": "definition here"}
+    sends = fanout_sql_workers(state)
+    assert all(s.arg["evidence"] == "definition here" for s in sends)

@@ -1,0 +1,72 @@
+"""离线索引（BM25 语料 + FTS5 值索引）的测试。"""
+
+import pytest
+
+from aegis_sql.rag.indexer import (
+    _read_text_with_fallback,
+    bm25_search,
+    build_index,
+    cache_dir,
+    data_root,
+    fts_search,
+    load_docs,
+)
+
+pytestmark = pytest.mark.skipif(
+    not (data_root() / "dev_tables.json").exists(), reason="BIRD 数据未下载"
+)
+
+DB = "california_schools"
+
+
+def test_build_index_produces_docs_and_cache():
+    """构建后应有表文档、缓存文件与统计。"""
+    stats = build_index(DB, force=True)
+    assert stats.tables >= 3
+    assert stats.columns > 0
+    assert stats.fts_rows > 0
+    assert (cache_dir() / f"{DB}.json").exists()
+
+    docs = load_docs(DB)
+    assert {d.table for d in docs} >= {"schools", "frpm", "satscores"}
+    assert any("CDSCode" in d.text for d in docs)
+
+
+def test_bm25_search_ranks_relevant_tables():
+    """SAT 相关提问应把 satscores 排进前三。"""
+    build_index(DB)
+    ranked = [doc.table for doc, _ in bm25_search(DB, "average SAT score of schools in the district", 3)]
+    assert "satscores" in ranked
+
+
+def test_fts_search_finds_real_values():
+    """FTS5 应能查到库里真实存在的值，而不是编造的。"""
+    build_index(DB)
+    hits = fts_search(DB, ["Los Angeles"], limit=5)
+    assert hits
+    assert any("Los Angeles" in h["value"] for h in hits)
+
+
+def test_cache_is_reused_without_force():
+    """二次构建应命中缓存：不重建 FTS 文件，返回同样统计。"""
+    first = build_index(DB, force=True)
+    fts_file = cache_dir() / f"{DB}_fts.sqlite"
+    mtime = fts_file.stat().st_mtime_ns
+    second = build_index(DB)
+    assert second.tables == first.tables
+    assert fts_file.stat().st_mtime_ns == mtime
+
+
+def test_unknown_db_raises():
+    """不存在的库应报错，而不是静默产出空索引。"""
+    with pytest.raises(ValueError):
+        build_index("no_such_db", force=True)
+
+
+def test_csv_reader_falls_back_on_non_utf8(tmp_path):
+    """BIRD 的 CSV 混有 Windows-1252 字节，解码必须回退而不是抛错。"""
+    bad = tmp_path / "bad.csv"
+    bad.write_bytes(b"original_column_name,column_description\nA,B\x95C\n")
+    text = _read_text_with_fallback(bad)
+    assert "original_column_name" in text
+    assert "\x95" not in text
