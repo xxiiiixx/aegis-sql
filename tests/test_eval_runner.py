@@ -1,16 +1,27 @@
 """4.1 评测引擎的单元测试：EX 归一化、金标执行、Token 统计。"""
 
-import json
-import pathlib
+import importlib.util
 import sys
+from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "evals"))
 
-import eval_runner as er
+def _load_eval_runner():
+    """按文件路径加载评测脚本，不要求 evals/ 成为 Python package。"""
+    path = Path(__file__).resolve().parents[1] / "evals" / "eval_runner.py"
+    spec = importlib.util.spec_from_file_location("aegis_eval_runner", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"无法加载评测脚本: {path}")
 
-DATA_OK = pathlib.Path("data/bird_mini_dev/minidev/MINIDEV/dev_tables.json").exists()
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+er = _load_eval_runner()
+DATA_OK = Path("data/bird_mini_dev/minidev/MINIDEV/dev_tables.json").exists()
 
 
 def test_normalize_value_rounds_float_only():
@@ -50,14 +61,19 @@ async def test_token_counter_reads_llm_output():
     assert counter.prompt_tokens == 11
     assert counter.completion_tokens == 7
 
+
 def test_stratified_sample_covers_all_dbs_and_size():
-    """分层抽样：数量正确、覆盖全部库、同 seed 可复现。"""
-    rows = [json.loads(l) for l in er.QUESTIONS.read_text().splitlines()]
-    a = er.stratified_sample(rows, n=60, seed=0)
-    b = er.stratified_sample(rows, n=60, seed=0)
-    assert len(a) == 60
-    assert {r["db_id"] for r in a} == {r["db_id"] for r in rows}
-    assert [r["question_id"] for r in a] == [r["question_id"] for r in b]
+    """分层抽样用内存样本测试，不依赖下载 BIRD 题库。"""
+    rows = [
+        {"question_id": f"{db_id}-{index}", "db_id": db_id}
+        for db_id in ("db_a", "db_b", "db_c")
+        for index in range(4)
+    ]
+    a = er.stratified_sample(rows, n=6, seed=0)
+    b = er.stratified_sample(rows, n=6, seed=0)
+    assert len(a) == 6
+    assert {row["db_id"] for row in a} == {"db_a", "db_b", "db_c"}
+    assert [row["question_id"] for row in a] == [row["question_id"] for row in b]
 
 
 def test_configs_cover_four_groups():

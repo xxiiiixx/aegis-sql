@@ -8,6 +8,20 @@ from aegis_sql.graph.builder import build_graph, init_node
 from aegis_sql.graph.state import AgentState, new_state
 
 
+async def _schema_link_stub(state: AgentState) -> dict:
+    """在图结构测试中隔离外部数据集读取，只验证主图编排。"""
+    return {"linked_schema": "", "value_hints": {}}
+
+
+def _build_offline_graph(monkeypatch, **kwargs):
+    """用无 I/O 的 schema_link 节点构图，避免测试依赖本地 BIRD 数据。"""
+    monkeypatch.setattr(
+        "aegis_sql.graph.builder.make_schema_link_node",
+        lambda **_: _schema_link_stub,
+    )
+    return build_graph(**kwargs)
+
+
 def test_new_state_has_expected_defaults():
     """初始状态应是“空候选 + 零重试”，避免节点读到 None 崩掉。"""
     state = new_state("california_schools", "  how many schools?  ")
@@ -26,9 +40,9 @@ def test_init_node_trims_query_and_appends_message():
     assert isinstance(out["messages"][0], HumanMessage)
 
 
-async def test_graph_compiles_and_runs():
-    """主图应能编译并跑完（init → schema_link → END，schema_link 是异步节点）。"""
-    graph = build_graph()
+async def test_graph_compiles_and_runs(monkeypatch):
+    """主图应能编译并跑完；schema_link 用 stub 隔离 BIRD 数据依赖。"""
+    graph = _build_offline_graph(monkeypatch)
     result = await graph.ainvoke(new_state("california_schools", "  test  "))
     assert result["rewritten_query"] == "test"
     assert len(result["messages"]) == 1
@@ -72,9 +86,9 @@ def test_messages_reducer_appends():
     assert len(result["messages"]) == 2
 
 
-async def test_graph_persists_with_checkpointer():
-    """挂 MemorySaver 后，同一 thread_id 应能读回状态（为 3.4 的 HITL/时间旅行铺路）。"""
-    graph = build_graph(checkpointer=MemorySaver())
+async def test_graph_persists_with_checkpointer(monkeypatch):
+    """挂 MemorySaver 后，同一 thread_id 应能读回状态（为 HITL/时间旅行铺路）。"""
+    graph = _build_offline_graph(monkeypatch, checkpointer=MemorySaver())
     config = {"configurable": {"thread_id": "test-3.1"}}
     await graph.ainvoke(new_state("california_schools", "persist me"), config)
 
