@@ -36,7 +36,7 @@ _READONLY_SQLITE_ACTIONS = frozenset(
 
 def _readonly_authorizer(
     action: int,
-    arg1: str | None,
+    _arg1: str | None,
     arg2: str | None,
     _database: str | None,
     _source: str | None,
@@ -257,7 +257,7 @@ def execute_readonly_sql(
     输入: db_id, sql, timeout_sec（秒）, max_rows（返回行上限）
     输出: {ok, columns, rows, row_count, truncated, elapsed_ms} 或 {ok: False, error}
     步骤:
-      ├─ 1. 只读连接，写入语句会直接报 readonly
+      ├─ 1. 只读连接，并用 Authorizer 限制 SQLite 底层操作
       ├─ 2. 设置 progress handler：超过 timeout_sec 立即中断
       └─ 3. 多取一行用于判断是否被截断
     """
