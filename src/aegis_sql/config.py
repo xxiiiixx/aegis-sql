@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     llm_model: str = "deepseek-chat"
 
     embedding_base_url: str = "https://api.siliconflow.cn/v1/embeddings"
-    embedding_api_key: str = "pk-koriycvtymouuzqjqoxrnelgtdqpjvvkpllfwwzroyhdsqve"
+    embedding_api_key: str = ""
     embedding_model: str = "BAAI/bge-m3"
     embedding_dims: int = 1024
 
