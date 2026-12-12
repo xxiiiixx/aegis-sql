@@ -23,6 +23,41 @@ mcp = FastMCP("aegis-sql-sqlite")
 DB_ID_RE = re.compile(r"^[a-z0-9_]+$")
 DEFAULT_MAX_ROWS = 100
 
+# SQLite 只读查询所需的最小操作集合；其他操作默认拒绝。
+_READONLY_SQLITE_ACTIONS = frozenset(
+    {
+        sqlite3.SQLITE_SELECT,
+        sqlite3.SQLITE_READ,
+        sqlite3.SQLITE_FUNCTION,
+        sqlite3.SQLITE_RECURSIVE,
+    }
+)
+
+
+def _readonly_authorizer(
+    action: int,
+    _arg1: str | None,
+    arg2: str | None,
+    _database: str | None,
+    _source: str | None,
+) -> int:
+    """只允许查询所需的 SQLite 操作，避免 SQL 绕过 AST 护栏执行管理或写操作。
+    输入: SQLite authorizer 回调参数
+    输出: SQLITE_OK（允许）或 SQLITE_DENY（拒绝）
+    步骤:
+      ├─ 1. 只放行 SELECT、读取、函数调用和递归 CTE
+      ├─ 2. 单独禁止 load_extension，避免运行时加载扩展
+      └─ 3. 其余操作一律拒绝，包括写入、ATTACH/DETACH 和 PRAGMA
+    """
+    if action not in _READONLY_SQLITE_ACTIONS:
+        return sqlite3.SQLITE_DENY
+
+    # SQLite 将函数名放在 SQLITE_FUNCTION 回调的 arg2 中。
+    if action == sqlite3.SQLITE_FUNCTION and (arg2 or "").casefold() == "load_extension":
+        return sqlite3.SQLITE_DENY
+
+    return sqlite3.SQLITE_OK
+
 
 def _data_root() -> Path:
     """返回 BIRD Mini-Dev 的 MINIDEV 目录。
@@ -222,7 +257,7 @@ def execute_readonly_sql(
     输入: db_id, sql, timeout_sec（秒）, max_rows（返回行上限）
     输出: {ok, columns, rows, row_count, truncated, elapsed_ms} 或 {ok: False, error}
     步骤:
-      ├─ 1. 只读连接，写入语句会直接报 readonly
+      ├─ 1. 只读连接，并用 Authorizer 限制 SQLite 底层操作
       ├─ 2. 设置 progress handler：超过 timeout_sec 立即中断
       └─ 3. 多取一行用于判断是否被截断
     """
@@ -230,6 +265,7 @@ def execute_readonly_sql(
     conn = _connect(db_id)
     try:
         deadline = started + timeout_sec
+        conn.set_authorizer(_readonly_authorizer)
         conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 1000)
         cursor = conn.execute(sql)
         columns = [d[0] for d in cursor.description or []]
