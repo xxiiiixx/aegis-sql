@@ -67,7 +67,7 @@ def build_graph(
     if llm is not None:
         # 3.3：Send 并行派生多个 SQL Worker，再由 Selector 选优
         graph.add_node("sql_worker", make_sql_worker(llm))
-        graph.add_node("selector", make_selector())
+        graph.add_node("selector", make_selector(llm=llm if enable_multi else None))
         strategies = list(STRATEGIES) if enable_multi else ["decompose"]
         graph.add_conditional_edges(
             "schema_link", lambda state: fanout_sql_workers(state, strategies), ["sql_worker"]

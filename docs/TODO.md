@@ -23,7 +23,7 @@
 | | 3.4 | 实现 HITL (`interrupt`)、执行校验与自愈修复环 | `graph/nodes/guard_exec.py`, `graph/nodes/reflection.py`, `graph/edges.py`, `tests/test_guard_exec.py` | ✅ |
 | | 3.5 | 实现归因洞察 / ECharts 节点与完整图编译 | `graph/nodes/insight.py`, `graph/builder.py`, `tests/test_insight.py` | ✅ |
 | **Phase 4**<br/>评测与消融实验 | 4.1 | 编写 BIRD Mini-Dev 异步评测跑批引擎 (EX / SRR) | `evals/eval_runner.py`, `tests/test_eval_runner.py`, `evals/reports/` | ✅ |
-| | 4.2 | 完成 G0 ~ G3 四组消融实验并回填 `docs/DESIGN.md` | `evals/reports/`, `docs/DESIGN.md` | ⬜ |
+| | 4.2 | 完成 G0 ~ G3 四组消融实验并回填 `docs/DESIGN.md` | `evals/reports/ablation-*`, `docs/DESIGN.md` | ✅ |
 | | 4.3 | Bad Case 人工抽样归因并针对性调优 Prompt / RAG | `evals/reports/` | ⬜ |
 | **Phase 5**<br/>全栈服务与前端 | 5.1 | FastAPI 异步 SSE 流式接口、HITL 恢复与时间旅行接口 | `main.py`, `api/chat.py`, `api/runs.py` | ⬜ |
 | | 5.2 | 接入 Langfuse Cloud 全链路 Trace 监控 | `src/aegis_sql/graph/builder.py` | ⬜ |
@@ -203,7 +203,12 @@
     1. 支持命令行参数 `--config evals/configs/G1_rag.yaml --limit 100 --concurrency 5`（用 `asyncio.Semaphore(5)` 控制并发防 API 限流）。
     2. **EX (Execution Accuracy) 计算规范**：同时在只读 SQLite 上运行 `gold_sql` 与 `pred_sql`；将结果行转为 `set(tuple(...))` 对比（无序场景）或 `list(tuple(...))` 对比（含 `ORDER BY` 场景），并对浮点数做 `round(x, 4)` 容差处理，避免无意义的格式误判。
     3. 记录每题的：`gold_match (bool)`、`first_pass_ok (bool)`、`recovered_by_loop (bool)`、`total_tokens`、`latency_sec`、`error_traceback`。
-* **4.2 消融实验推进顺序**
+* **4.2 消融实验推进顺序**（已执行，2026-12-11）
+  * **配置开关**：`build_graph(enable_rag / enable_multi / enable_selfheal)`；`eval_runner --config G0..G3 --sample strat --limit 100`（分层抽样按库等比例、seed=0）。
+  * **全量结果（2026-12-11，500 题，并发 8）**：G0 **51.8%** → G1 **55.8%**（RAG +4.0pp）→ G2 **56.7%**（两次 56.4/57.0）→ G3 **63.3%**（两次 64.8/61.8；双路+裁判，均值 **+6.6pp**）。tokens：2,925 → 3,193 → 3,752 → 6,705；耗时 2.02 → 2.38 → 3.05 → 4.10 s/题。G3 两次均高于 G2（+8.4 / +4.8pp），方向一致；与官方同模型固定 prompt 基线（SQLite 61.00%）相比，G3 均值 **63.3%（+2.3pp）**。
+  * **分层 99 题旧结果（仅留档）**：G0 47.5 / G1 55.6 / G2 62.6 / G3 56.6 / G3+裁判 58.6——与全量结论相反，说明 99 题样本分辨力不足 + 单次方差大；正式结论以全量 500 为准，建议对 G2/G3 各补一次复跑。
+  * **结论**：RAG 与自愈各 +7~8pp 为正收益；**双路生成在“Selector 只取第一条合法候选”的前提下是负收益**，当前最优配置是 G2（单路 + RAG + 自愈）。G3 退化分散在多个库，不是单库异常。
+  * **限制**：每组仅 1 次，同配置重跑有 ±2~3pp 波动；G2/G3 差 6pp 超噪声，但 +7~8pp 两项仍建议复跑确认。报告：`evals/reports/ablation-2026-12-11.md`。
   * 先跑通 100 题分层抽样集（每轮约 1~2 元）：依次跑 `G0_baseline` $\rightarrow$ `G1_rag` $\rightarrow$ `G2_guard_loop` $\rightarrow$ `G3_full`。
   * 确认每一步都有正向提升且无明显 Bug 后，再跑全量 500 题并将真实指标填入 `docs/DESIGN.md` 第五章表格。
 

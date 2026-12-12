@@ -62,6 +62,7 @@ async def test_graph_with_fake_llm_produces_candidates_and_selection():
             [
                 AIMessage(content="SELECT COUNT(*) FROM schools"),
                 AIMessage(content="SELECT COUNT(*) FROM satscores"),
+                AIMessage(content='{"choice": "A", "reason": "两列结果更完整"}'),
                 AIMessage(content="该库共有若干所学校。"),
             ]
         )
@@ -89,3 +90,68 @@ def test_fanout_carries_evidence_to_workers():
     state = {"db_id": "california_schools", "rewritten_query": "q", "linked_schema": "", "value_hints": {}, "evidence": "definition here"}
     sends = fanout_sql_workers(state)
     assert all(s.arg["evidence"] == "definition here" for s in sends)
+
+class _CountingLLM:
+    """记录裁判调用次数的最小假模型。"""
+
+    def __init__(self, content: str):
+        self.content = content
+        self.calls = 0
+
+    async def ainvoke(self, messages):
+        self.calls += 1
+        return AIMessage(content=self.content)
+
+
+async def test_selector_skips_judge_when_results_identical():
+    """两候选结果一致时不调裁判（省钱），直接取第一条。"""
+    llm = _CountingLLM('{"choice": "B"}')
+    selector = make_selector(limit=100, llm=llm)
+    out = await selector(
+        {
+            "db_id": "california_schools",
+            "rewritten_query": "count schools",
+            "candidate_sqls": [
+                {"strategy": "decompose", "sql": "SELECT COUNT(*) FROM schools"},
+                {"strategy": "execution_plan", "sql": "SELECT COUNT(*) AS n FROM schools"},
+            ],
+        }
+    )
+    assert llm.calls == 0
+    assert out["selected_sql"]
+
+
+async def test_selector_uses_judge_when_results_differ():
+    """结果不同时应调裁判，并按裁判的 choice 选择。"""
+    llm = _CountingLLM('{"choice": "B", "reason": "更贴近问题"}')
+    selector = make_selector(limit=100, llm=llm)
+    out = await selector(
+        {
+            "db_id": "california_schools",
+            "rewritten_query": "count rows",
+            "candidate_sqls": [
+                {"strategy": "decompose", "sql": "SELECT COUNT(*) FROM schools"},
+                {"strategy": "execution_plan", "sql": "SELECT COUNT(*) FROM satscores"},
+            ],
+        }
+    )
+    assert llm.calls == 1
+    assert "satscores" in out["selected_sql"]
+
+
+async def test_selector_falls_back_when_judge_output_invalid():
+    """裁判输出不是合法 JSON 时，退回第一条合法候选，不抛错。"""
+    llm = _CountingLLM("我觉得 B 更好")  # 不是 JSON
+    selector = make_selector(limit=100, llm=llm)
+    out = await selector(
+        {
+            "db_id": "california_schools",
+            "rewritten_query": "count rows",
+            "candidate_sqls": [
+                {"strategy": "decompose", "sql": "SELECT COUNT(*) FROM schools"},
+                {"strategy": "execution_plan", "sql": "SELECT COUNT(*) FROM satscores"},
+            ],
+        }
+    )
+    assert llm.calls == 1
+    assert "schools" in out["selected_sql"]
