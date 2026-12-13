@@ -111,11 +111,11 @@ def test_render_contains_table_fk_and_hints():
             }
         }
     }
-    text = render_linked_schema(schema, {"County Name": ["Los Angeles"]})
+    text = render_linked_schema(schema, {"frpm.County Name": ["Los Angeles"]})
     assert "TABLE frpm(" in text
     assert "CDSCode TEXT PK" in text
     assert "-- FK: frpm.CDSCode -> schools.CDSCode" in text
-    assert "Los Angeles" in text
+    assert "frpm.County Name in ['Los Angeles']" in text
 
 
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")

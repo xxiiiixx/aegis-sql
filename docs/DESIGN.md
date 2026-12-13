@@ -14,7 +14,7 @@ AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究�
 |---|---|---|
 | 配置 | config.py 使用 Pydantic Settings 读取 .env 和环境变量 | get_settings() 有进程内缓存；改环境变量后需重启进程或清缓存 |
 | Schema RAG | BM25、可选向量召回、RRF、外键扩展；主图同时保留完整表列 Catalog | 向量检索需要配置 Embedding 并构建索引 |
-| Value RAG | SQLite FTS5 值索引与查询词匹配 | 当前提示按列名聚合，尚未稳定保留表名作用域 |
+| Value RAG | SQLite FTS5 值索引与查询词匹配 | 提示按 table.column 聚合，避免跨表同名列混淆 |
 | SQL 生成 | LangGraph Send 派生 decompose 与 execution_plan 两个 Worker | Selector 的候选等价比较仍需加强 |
 | SQL Guard | SQLGlot AST 只读语句检查、LIMIT 注入、作用域感知的表列校验 | Selector 与 Guard 均使用完整 Schema Catalog；CTE / JOIN / 派生表由 SQLGlot Scope Resolver 解析 |
 | SQLite 执行 | mode=ro、超时 Progress Handler、行数截断、SQLite Authorizer | Authorizer 只为 execute_readonly_sql() 安装；其他元数据 helper 仍通过只读连接访问 |
@@ -111,7 +111,7 @@ flowchart LR
 - BM25 语料来自表名、列名和数据库列说明。
 - 向量检索通过 AsyncPostgresStore 提供；Embedding 配置不完整时，Store 可退化为 KV，不应把占位嵌入结果解释成真实语义能力。
 - FTS5 值检索用于把问题中的词与数据库实际存储值对齐。
-- 当前 value_hints 主要按列名聚合，跨表同名列可能混淆，见 TODO.md。
+- value_hints 按 table.column 聚合；例如 students.name 与 teachers.name 分开保存，避免同名列的真实值互相污染。
 
 ## 4. 安全边界与 HITL
 

@@ -35,7 +35,7 @@ def test_fanout_creates_one_send_per_strategy():
         "db_id": "california_schools",
         "rewritten_query": "how many schools",
         "linked_schema": "TABLE schools(...)",
-        "value_hints": {"County": ["Los Angeles"]},
+        "value_hints": {"schools.County": ["Los Angeles"]},
     }
     sends = fanout_sql_workers(state)
     assert len(sends) == len(STRATEGIES)
@@ -79,6 +79,25 @@ async def test_graph_with_fake_llm_produces_candidates_and_selection():
     assert "LIMIT" in result["selected_sql"].upper()
     assert result["linked_schema"].startswith("-- 可用表结构 --")
 
+def test_worker_prompt_keeps_table_scope_for_value_hints():
+    """Worker Prompt 必须保留 table.column，避免同名列的真实值混淆。"""
+    state = {
+        "db_id": "sample",
+        "linked_schema": "TABLE students(name TEXT)\\nTABLE teachers(name TEXT)",
+        "value_hints": {
+            "students.name": ["Alice"],
+            "teachers.name": ["Taylor"],
+        },
+    }
+
+    prompt = build_worker_prompt(state, "decompose")
+
+    assert "students.name: ['Alice']" in prompt
+    assert "teachers.name: ['Taylor']" in prompt
+    assert "- name:" not in prompt
+    assert "table.column 表示所属表和列" in prompt
+
+
 def test_worker_prompt_includes_evidence_only_when_present():
     """有 evidence 时 Prompt 应带“业务口径”段；没有时不能出现空标题。"""
     base = {"db_id": "california_schools", "rewritten_query": "q", "linked_schema": "TABLE t(a)"}
@@ -90,9 +109,16 @@ def test_worker_prompt_includes_evidence_only_when_present():
 
 def test_fanout_carries_evidence_to_workers():
     """Send payload 必须把 evidence 带给每个 Worker。"""
-    state = {"db_id": "california_schools", "rewritten_query": "q", "linked_schema": "", "value_hints": {}, "evidence": "definition here"}
+    state = {
+        "db_id": "california_schools",
+        "rewritten_query": "q",
+        "linked_schema": "",
+        "value_hints": {"schools.County": ["Los Angeles"]},
+        "evidence": "definition here",
+    }
     sends = fanout_sql_workers(state)
     assert all(s.arg["evidence"] == "definition here" for s in sends)
+    assert all(s.arg["value_hints"] == state["value_hints"] for s in sends)
 
 class _CountingLLM:
     """记录裁判调用次数的最小假模型。"""

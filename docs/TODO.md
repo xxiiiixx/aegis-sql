@@ -24,7 +24,7 @@
 - [x] **空结果被当作执行失败**：route_after_execute() 仅根据 exec_error / ok 判断执行是否成功；ok=True 的零行结果进入 Insight，并在摘要 Prompt 中明确标记为“没有匹配记录”，不触发 Reflection。
 - [x] **Schema 校验接入调用链**：Schema linker 将完整表列 Catalog 写入 AgentState；Selector 与 Guard 均传入 check_sql()。SQLGlot Scope Resolver 处理物理表、JOIN 别名、CTE、派生表和相关子查询，回归测试覆盖作用域与幻觉列。
 - [ ] **评测结果截断处理**：eval_runner.py 对预测结果计算 EX 时需检查 truncated；被截断的结果不能直接当作完整结果集参与准确率比较。
-- [ ] **Value Hints 跨表混淆**：retriever.py 目前以列名作为 value_hints 键；改为保留 table.column 作用域，并同步更新 Schema 渲染与 Prompt。
+- [x] **Value Hints 跨表混淆**：retriever.py 按 table.column 聚合真实值，并同步更新 Schema 渲染、Worker Prompt 与跨表同名列回归测试。
 - [ ] **RAG Indexer 的 db_id 校验**：mcp_server 有 db_id 正则白名单，但 rag/indexer.py 的路径拼接入口应复用同一校验，避免未来外部输入造成路径越界。
 
 ## P1：测试与安全闭环
