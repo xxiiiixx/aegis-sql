@@ -12,17 +12,17 @@ from aegis_sql.graph.state import AgentState
 
 
 def route_after_guard(state: AgentState, *, eval_mode: bool = False) -> str:
-    """护栏之后的去向：通过则执行；高危且非批跑则等人工审批；其余直接终止。"""
-    if state.get("guardrail_passed"):
-        return "execute"
-    if state.get("high_risk_reason") and not eval_mode:
-        return "hitl"
-    return END
+    """Guard 通过后：只读 SQL 直接执行，写操作等待审批；批跑禁止写入。"""
+    if not state.get("guardrail_passed"):
+        return END
+    if state.get("approval_required"):
+        return END if eval_mode else "hitl"
+    return "execute"
 
 
 def route_after_hitl(state: AgentState) -> str:
-    """人工审批之后的去向：批准才执行。"""
-    return "execute" if state.get("hitl_approved") else END
+    """审批通过后回到 Guard 复核 SQL 与数据库绑定；拒绝则结束。"""
+    return "guard" if state.get("hitl_approved") is True else END
 
 
 def route_after_execute(state: AgentState, *, max_retry: int | None = None) -> str:
