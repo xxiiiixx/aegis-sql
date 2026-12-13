@@ -275,7 +275,16 @@ async def test_graph_approves_write_then_rechecks_guard_before_execution(monkeyp
     assert interrupts[0].value["operation"] == "DELETE"
     assert executed == []
 
-    resumed = await graph.ainvoke(Command(resume={"approved": True}), config)
+    approval = interrupts[0].value
+    resumed = await graph.ainvoke(
+        Command(
+            resume={
+                "approved": True,
+                "approval_id": approval["approval_id"],
+            }
+        ),
+        config,
+    )
     assert executed == [
         ("DELETE FROM schools", "DELETE FROM schools", "custom_db")
     ]
@@ -323,11 +332,19 @@ async def test_hitl_approval_cannot_be_reused_after_sql_changes(monkeypatch):
     config = {"configurable": {"thread_id": "changed-approved-sql"}}
 
     first = await graph.ainvoke(new_state("custom_db", "delete test rows"), config)
-    assert first.get("__interrupt__")
+    interrupts = first.get("__interrupt__") or []
+    assert interrupts
+    approval = interrupts[0].value
     resumed = await graph.ainvoke(
         Command(
-            update={"selected_sql": "DELETE FROM another_table"},
-            resume={"approved": True},
+            update={
+                "selected_sql": "DELETE FROM another_table",
+                "pending_approval_sql": "DELETE FROM another_table",
+            },
+            resume={
+                "approved": True,
+                "approval_id": approval["approval_id"],
+            },
         ),
         config,
     )
