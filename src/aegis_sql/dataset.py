@@ -64,27 +64,37 @@ def load_dev_tables(root: Path) -> dict[str, dict]:
     return {item["db_id"]: item for item in raw}
 
 
+def _foreign_key_endpoints(meta: dict):
+    """Yield source/target table and column names from BIRD's column indexes."""
+    table_names: list[str] = meta["table_names_original"]
+    columns: list[list] = meta["column_names_original"]
+
+    for from_idx, to_idx in meta.get("foreign_keys", []):
+        source_table, source_column = columns[from_idx]
+        target_table, target_column = columns[to_idx]
+        yield (
+            table_names[source_table] if source_table >= 0 else None,
+            source_column,
+            table_names[target_table] if target_table >= 0 else None,
+            target_column,
+        )
+
+
 def foreign_keys_by_table(meta: dict | None) -> dict[str, list[dict]]:
     """Convert BIRD's column-index foreign keys to table-qualified column pairs."""
     if not meta:
         return {}
 
-    table_names: list[str] = meta["table_names_original"]
-    columns: list[list] = meta["column_names_original"]
-
-    def resolve(col_index: int) -> str | None:
-        table_index, col_name = columns[col_index]
-        if table_index < 0 or not col_name:
-            return None
-        return f"{table_names[table_index]}.{col_name}"
-
     mapping: dict[str, list[dict]] = {}
-    for from_idx, to_idx in meta.get("foreign_keys", []):
-        source, target = resolve(from_idx), resolve(to_idx)
-        if source and target:
-            mapping.setdefault(source.split(".")[0], []).append(
-                {"from": source, "to": target}
-            )
+    for source_table, source_column, target_table, target_column in _foreign_key_endpoints(meta):
+        if not source_table or not source_column or not target_table or not target_column:
+            continue
+        mapping.setdefault(source_table, []).append(
+            {
+                "from": f"{source_table}.{source_column}",
+                "to": f"{target_table}.{target_column}",
+            }
+        )
     return mapping
 
 
@@ -93,16 +103,8 @@ def foreign_key_adjacency(meta: dict | None) -> dict[str, set[str]]:
     if not meta:
         return {}
 
-    table_names: list[str] = meta["table_names_original"]
-    columns: list[list] = meta["column_names_original"]
-
-    def resolve_table(col_index: int) -> str | None:
-        table_index, _ = columns[col_index]
-        return table_names[table_index] if table_index >= 0 else None
-
     adjacency: dict[str, set[str]] = {}
-    for from_idx, to_idx in meta.get("foreign_keys", []):
-        source, target = resolve_table(from_idx), resolve_table(to_idx)
+    for source, _, target, _ in _foreign_key_endpoints(meta):
         if not source or not target or source == target:
             continue
         adjacency.setdefault(source, set()).add(target)
