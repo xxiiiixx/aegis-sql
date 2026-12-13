@@ -49,8 +49,9 @@ async def test_rag_linker_keeps_full_catalog_beyond_retrieved_tables(monkeypatch
     """Prompt 只展示召回表，但 Guard catalog 必须包含未被 RAG 召回的真实表。"""
 
     class _Retrieval:
-        value_hints = {}
-        debug = {"bm25": ["schools"]}
+        def __init__(self):
+            self.value_hints = {}
+            self.debug = {"bm25": ["schools"]}
 
         def table_names(self):
             return ["schools"]
