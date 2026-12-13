@@ -1,6 +1,7 @@
 """SQLite Authorizer 的独立安全回归测试，不依赖 BIRD 数据集。"""
 
 import sqlite3
+from types import SimpleNamespace
 
 import pytest
 
