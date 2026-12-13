@@ -51,13 +51,10 @@ def _write_operation(ast: exp.Expression) -> str | None:
     elif isinstance(ast, exp.Alter) and str(ast.args.get("kind", "")).upper() == "TABLE":
         operation = "ALTER TABLE"
 
-    target = ast.this.this if isinstance(ast.this, exp.Schema) else ast.this
-    target_name = (
-        target.name
-        if isinstance(target, (exp.Table, exp.Identifier))
-        else ""
-    )
-    if operation and str(target_name).casefold().startswith("sqlite_"):
+    if operation and any(
+        identifier.name.casefold().startswith("sqlite_")
+        for identifier in ast.find_all(exp.Identifier)
+    ):
         return None
     return operation
 
