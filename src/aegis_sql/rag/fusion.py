@@ -21,4 +21,8 @@ def rrf_fuse(ranked_lists: list[list[str]], k: int = 60, top_k: int | None = Non
         for rank, name in enumerate(ranked, start=1):
             scores[name] = scores.get(name, 0.0) + 1.0 / (k + rank)
     ordered = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
-    return ordered[:top_k] if top_k else ordered
+    if top_k is None:
+        return ordered
+    if top_k < 0:
+        raise ValueError("top_k must be non-negative")
+    return ordered[:top_k]

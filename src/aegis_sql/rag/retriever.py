@@ -1,4 +1,4 @@
-"""混合检索器：BM25 + 向量 + RRF 融合 + 外键 1-hop 扩展 + 值对齐。
+"""混合检索器：BM25 + 向量 + RRF 融合 + 外键扩展 + 值对齐。
 
 输入一句自然语言问题与目标库，输出“该查哪几张表”和“库里哪些真实值可能对得上”。
 这是 Phase 3 子图（3.2）唯一需要的检索入口。
@@ -71,7 +71,7 @@ def expand_foreign_keys(
     max_add: int = 5,
     question: str | None = None,
 ) -> list[str]:
-    """把召回表的 1-hop 邻居补进来，避免多表 JOIN 漏掉中间表。
+    """把召回表的外键邻居补进来，避免多表 JOIN 漏掉中间表。
     输入: db_id, tables（已召回的表，按相关性降序）, max_add（最多补几张）, question（用于给邻居排序）
     输出: 新表名列表（去重，按“与问题的相关度”降序；无 question 时按表名字典序）
     步骤:
@@ -114,6 +114,9 @@ def extract_terms(question: str, limit: int = 8) -> list[str]:
     输入: question, limit
     输出: 词列表，按出现顺序
     """
+    if limit <= 0:
+        return []
+
     terms: list[str] = []
     for token in tokenize(question):
         if len(token) < 3 or token in STOPWORDS or token.isdigit():
@@ -142,7 +145,7 @@ async def retrieve(
       ├─ 1. BM25 召回（本地、零成本）
       ├─ 2. 向量召回（需要带 index 的 store）
       ├─ 3. 两路名次做 RRF 融合，取前 top_k 张表
-      ├─ 4. 外键 1-hop 扩展，把 JOIN 中间表补到尾部
+      ├─ 4. 外键扩展，把 JOIN 中间表补到尾部
       └─ 5. 用 FTS5 把问题里的词对到库内真实值，产出 value_hints
     """
     result = RetrievalResult(db_id=db_id, question=question)
@@ -174,9 +177,9 @@ async def retrieve(
     )
 
     sources: dict[str, list[str]] = {}
-    for name in bm25_ranked[:top_k]:
+    for name in bm25_ranked:
         sources.setdefault(name, []).append("bm25")
-    for name in vector_ranked[:top_k]:
+    for name in vector_ranked:
         sources.setdefault(name, []).append("vector")
 
     for name, score in fused:

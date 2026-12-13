@@ -157,15 +157,17 @@ def build_index(db_id: str, force: bool = False) -> IndexStats:
     输入: db_id, force（True 时忽略缓存重建）
     输出: IndexStats
     步骤:
-      ├─ 1. 缓存存在且未强制重建 → 直接读 json 返回统计
+      ├─ 1. JSON 与 FTS5 文件都存在且未强制重建 → 直接读缓存
       ├─ 2. 否则只读打开源库，生成表文档
       ├─ 3. 建 FTS5 伴生索引
       └─ 4. 文档与统计一起写入 data/index_cache/<db>.json
     """
     started = time.monotonic()
-    meta_path = cache_dir() / f"{db_id}.json"
+    cache = cache_dir()
+    meta_path = cache / f"{db_id}.json"
+    fts_path = cache / f"{db_id}_fts.sqlite"
 
-    if meta_path.exists() and not force:
+    if meta_path.exists() and fts_path.exists() and not force:
         payload = json.loads(meta_path.read_text())
         return IndexStats(
             db_id=db_id,
@@ -191,6 +193,7 @@ def build_index(db_id: str, force: bool = False) -> IndexStats:
         "docs": [asdict(d) for d in docs],
     }
     meta_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2))
+    _cached_docs.cache_clear()
     return IndexStats(
         db_id=db_id,
         tables=len(docs),
@@ -250,13 +253,14 @@ def fts_search(db_id: str, terms: list[str], limit: int = 20) -> list[dict]:
       ├─ 2. 按 rank 排序取前 limit 行
       └─ 3. 任一词无解则整体返回空，交由上层 fallback 到 LIKE
     """
+    query = " OR ".join(f'"{t}"*' for t in terms if t.strip())
+    if not query or limit <= 0:
+        return []
+
     fts_path = cache_dir() / f"{db_id}_fts.sqlite"
     if not fts_path.exists():
         build_index(db_id)
         fts_path = cache_dir() / f"{db_id}_fts.sqlite"
-    query = " OR ".join(f'"{t}"*' for t in terms if t.strip())
-    if not query:
-        return []
     conn = sqlite3.connect(fts_path)
     try:
         rows = conn.execute(

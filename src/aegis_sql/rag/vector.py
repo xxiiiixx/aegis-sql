@@ -20,15 +20,17 @@ SCHEMA_NAMESPACE = "schema"
 
 def hashing_embed(dims: int | None = None, texts: list[str] | None = None):
     """确定性的哈希袋词向量，仅作离线占位。
-    输入: dims（默认取配置 1024）, texts（要向量化的文本）
-    输出: 一个可调用的嵌入函数；或直接返回这批文本的向量
+    输入: dims（默认取配置 1024）
+    输出: 一个可调用的嵌入函数
     步骤:
       ├─ 1. 分词后对每个 token 做 sha256
       ├─ 2. 用前 4 字节决定落在哪一维，用第 5 字节决定正负号
       └─ 3. L2 归一化，保证与 cosine 距离兼容
     """
-    dims = dims or get_settings().embedding_dims
-    _ = texts  # 兼容“函数即返回”的调用形式，实际用下面的闭包
+    dims = get_settings().embedding_dims if dims is None else dims
+    if dims <= 0:
+        raise ValueError("dims must be a positive integer")
+    _ = texts  # 保留旧签名兼容；该函数始终返回嵌入闭包
 
     def _embed(batch: list[str]) -> list[list[float]]:
         out: list[list[float]] = []
@@ -49,7 +51,7 @@ def hashing_embed(dims: int | None = None, texts: list[str] | None = None):
 async def build_vector_index(
     db_id: str,
     store: AsyncPostgresStore,
-    embed: Callable | None = None,  # 仅用于记录调用方视角，实际嵌发生在 store 写入时
+    embed: Callable | None = None,  # 保留旧签名兼容；实际嵌入由 store 配置决定
     namespace: str = SCHEMA_NAMESPACE,
 ) -> dict:
     """把某个库的表文档写进 store 的 ("schema", db_id) 命名空间。
