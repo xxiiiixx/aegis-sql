@@ -183,7 +183,8 @@ def _check_tables_and_columns(
         if message.startswith("Ambiguous column"):
             return f"列名不存在或存在歧义: {message}"
         if message.startswith("Column '") and "could not be resolved" in message:
-            return f"列名无法解析: {message}"
+            column = message.partition("'")[2].partition("'")[0]
+            return f"未知列: {column}"
         if message.startswith("Unknown table:"):
             return f"未知表: {message.partition(':')[2].strip()}"
         return f"Schema 校验失败: {message}"
