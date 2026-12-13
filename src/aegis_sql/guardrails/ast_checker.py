@@ -45,9 +45,8 @@ def _write_operation(ast: exp.Expression) -> str | None:
     elif isinstance(ast, exp.Drop):
         if str(ast.args.get("kind", "")).upper() == "TABLE":
             operation = "DROP TABLE"
-    elif isinstance(ast, exp.Alter):
-        if str(ast.args.get("kind", "")).upper() == "TABLE":
-            operation = "ALTER TABLE"
+    elif isinstance(ast, exp.Alter) and str(ast.args.get("kind", "")).upper() == "TABLE":
+        operation = "ALTER TABLE"
 
     target = ast.this.this if isinstance(ast.this, exp.Schema) else ast.this
     if (
