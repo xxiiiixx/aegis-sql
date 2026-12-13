@@ -43,7 +43,7 @@ class AgentState(TypedDict, total=False):
 
     linked_schema: str            # 保存与用户问题相关的数据库结构信息
     schema_catalog: dict[str, list[str]]  # 完整数据库表列目录，供 SQL Guard 校验
-    value_hints: dict[str, list[str]]  # table.column -> 与问题相关的真实值提示  # table.column -> 与问题相关的真实值提示
+    value_hints: dict[str, list[str]]  # table.column -> 与问题相关的真实值提示
 
     candidate_sqls: Annotated[list[SQLCandidate], operator.add]
     selected_sql: str
@@ -65,7 +65,7 @@ class SchemaState(TypedDict, total=False):
     db_id: str
     question: str
     tables: list[str]
-    value_hints: dict[str, list[str]]
+    value_hints: dict[str, list[str]]  # table.column -> 与问题相关的真实值提示
     linked_schema: str
     schema_catalog: dict[str, list[str]]
     debug: dict[str, Any]
