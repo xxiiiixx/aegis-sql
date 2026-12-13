@@ -37,8 +37,11 @@ def _write_operation(ast: exp.Expression) -> str | None:
         operation = "DELETE"
     elif isinstance(ast, exp.Create):
         target = ast.this.this if isinstance(ast.this, exp.Schema) else ast.this
-        is_temp = ast.args.get("temporary") or (
-            isinstance(target, exp.Table) and (target.db or "").casefold() == "temp"
+        normalized_sql = ast.sql(dialect="sqlite").lstrip().upper()
+        is_temp = (
+            ast.args.get("temporary")
+            or normalized_sql.startswith(("CREATE TEMP TABLE", "CREATE TEMPORARY TABLE"))
+            or (isinstance(target, exp.Table) and (target.db or "").casefold() == "temp")
         )
         if str(ast.args.get("kind", "")).upper() == "TABLE" and not is_temp:
             operation = "CREATE TABLE"
@@ -49,11 +52,12 @@ def _write_operation(ast: exp.Expression) -> str | None:
         operation = "ALTER TABLE"
 
     target = ast.this.this if isinstance(ast.this, exp.Schema) else ast.this
-    if (
-        operation
-        and isinstance(target, exp.Table)
-        and (target.name or "").casefold().startswith("sqlite_")
-    ):
+    target_name = (
+        target.name
+        if isinstance(target, (exp.Table, exp.Identifier))
+        else ""
+    )
+    if operation and str(target_name).casefold().startswith("sqlite_"):
         return None
     return operation
 
