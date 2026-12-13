@@ -24,6 +24,8 @@ from aegis_sql.dataset import (
 
 mcp = FastMCP("aegis-sql-sqlite")
 DEFAULT_MAX_ROWS = 100
+MAX_ALLOWED_ROWS = 10_000
+MAX_SAMPLE_VALUES = 100
 
 # SQLite 只读查询所需的最小操作集合；其他操作默认拒绝。
 _READONLY_SQLITE_ACTIONS = frozenset(
@@ -171,6 +173,13 @@ def sample_table_values(
       ├─ 2. 有 query_terms 时按大小写不敏感 LIKE 过滤
       └─ 3. 每列去重后取前 limit 个非空值
     """
+    if (
+        isinstance(limit, bool)
+        or not isinstance(limit, int)
+        or not 1 <= limit <= MAX_SAMPLE_VALUES
+    ):
+        raise ValueError(f"limit must be between 1 and {MAX_SAMPLE_VALUES}")
+
     conn = _connect(db_id)
     try:
         existing = [r[1] for r in conn.execute(f"PRAGMA table_info({_quote(table)})")]
@@ -212,6 +221,17 @@ def execute_readonly_sql(
       └─ 3. 多取一行用于判断是否被截断
     """
     started = time.monotonic()
+    if (
+        isinstance(max_rows, bool)
+        or not isinstance(max_rows, int)
+        or not 1 <= max_rows <= MAX_ALLOWED_ROWS
+    ):
+        return {
+            "ok": False,
+            "error": f"max_rows must be between 1 and {MAX_ALLOWED_ROWS}",
+            "elapsed_ms": round((time.monotonic() - started) * 1000, 1),
+        }
+
     conn = _connect(db_id)
     try:
         deadline = started + timeout_sec
