@@ -128,7 +128,6 @@ def test_approved_write_requires_explicit_approval(readonly_db, monkeypatch):
     "sql",
     [
         "ATTACH DATABASE ':memory:' AS extra",
-        "DETACH DATABASE main",
         "PRAGMA query_only = OFF",
         "CREATE TEMP TABLE temp_data (id INTEGER)",
         "CREATE INDEX schools_idx ON schools (name)",
@@ -166,6 +165,15 @@ def test_approved_authorizer_denies_environment_and_unsupported_actions(
         conn.set_authorizer(sqlite_server._approved_write_authorizer)
         with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
             conn.execute(sql)
+
+
+def test_approved_authorizer_denies_detach_of_attached_database(readonly_db):
+    """即使数据库已附加，审批写 Authorizer 也不允许 DETACH。"""
+    with sqlite3.connect(readonly_db) as conn:
+        conn.execute("ATTACH DATABASE ':memory:' AS extra")
+        conn.set_authorizer(sqlite_server._approved_write_authorizer)
+        with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
+            conn.execute("DETACH DATABASE extra")
 
 
 def test_approved_authorizer_still_denies_load_extension(readonly_db):
