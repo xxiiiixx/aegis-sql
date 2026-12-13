@@ -115,7 +115,10 @@ def is_write_enabled_database(db_id: str) -> bool:
         return False
 
     try:
-        _db_path(db_id)
+        database_path = _db_path(db_id).resolve()
+        database_root = (_data_root() / "dev_databases").resolve()
+        if not database_path.is_relative_to(database_root):
+            return False
         return db_id not in _dev_tables()
     except (OSError, ValueError, KeyError, TypeError):
         return False
