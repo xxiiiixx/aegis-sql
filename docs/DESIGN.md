@@ -18,7 +18,7 @@ AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究�
 | SQL 生成 | LangGraph Send 派生 decompose 与 execution_plan 两个 Worker | Selector 的候选等价比较仍需加强 |
 | SQL Guard | SQLGlot AST 只读语句检查、LIMIT 注入、作用域感知的表列校验 | Selector 与 Guard 均使用完整 Schema Catalog；CTE / JOIN / 派生表由 SQLGlot Scope Resolver 解析 |
 | SQLite 执行 | mode=ro、超时 Progress Handler、行数截断、SQLite Authorizer | Authorizer 只为 execute_readonly_sql() 安装；其他元数据 helper 仍通过只读连接访问 |
-| 自愈 | 执行失败后 Reflection，随后固定回到 Guard | 当前路由把空结果也视为失败，需修正 |
+| 自愈 | 执行失败后 Reflection，随后固定回到 Guard | 执行成功但返回零行时作为合法结果进入 Insight |
 | HITL | 图内 interrupt() 与批准/拒绝状态路由 | 没有 FastAPI resume 接口或 UI；批准不能解除 Authorizer 对写操作的拒绝 |
 | Insight | LLM 生成文字摘要；按结果形状生成简单 ECharts 柱状图配置 | 没有前端负责渲染 |
 | 持久化 | open_memory() 封装共享 PostgreSQL 连接池、AsyncPostgresSaver 与 AsyncPostgresStore | 尚未由 Web 应用 lifespan 统一管理 |
@@ -75,8 +75,8 @@ flowchart TD
     Guard -->|高危且非 eval_mode| HITL["hitl：LangGraph interrupt"]
     HITL -->|approved| Execute
     HITL -->|rejected| End["END"]
-    Execute -->|成功且非空| Insight["insight：摘要 / 图表配置"]
-    Execute -->|错误或空结果，且可重试| Reflect["reflect：重写 SQL"]
+    Execute -->|执行成功（包括空结果）| Insight["insight：摘要 / 图表配置"]
+    Execute -->|执行错误且可重试| Reflect["reflect：重写 SQL"]
     Reflect --> Guard
     Execute -->|重试耗尽| Fallback["fallback"]
     Insight --> End
@@ -87,7 +87,7 @@ flowchart TD
 
 1. build_graph(checkpointer, store, llm=...) 编译主图；传入 llm 才启用 SQL 生成与执行链路。
 2. eval_mode=True 会关闭 Guard 的 LIMIT 注入并放宽执行行数；但当前 Selector 自己仍使用默认 LIMIT，这是已知缺陷，见 TODO.md。
-3. route_after_execute() 当前将零行结果当作失败并可能触发 Reflection；这不是可靠的 SQL 成功判定，待修复。
+3. route_after_execute() 根据 exec_error / ok 判断执行是否成功；ok=True 的零行结果进入 Insight，不触发 Reflection。
 4. Reflection 后固定回到 Guard，避免修正后的 SQL 绕过安全检查。
 
 ### 3.3 RAG 数据流
