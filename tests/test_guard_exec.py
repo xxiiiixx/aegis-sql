@@ -8,8 +8,8 @@ from langchain_core.messages import AIMessage
 from langgraph.graph import END
 
 from aegis_sql.graph.builder import build_graph
-from aegis_sql.graph.edges import route_after_execute, route_after_guard
-from aegis_sql.graph.nodes.guard_exec import execute_node, guard_node
+from aegis_sql.graph.edges import route_after_execute, route_after_guard, route_after_hitl
+from aegis_sql.graph.nodes.guard_exec import execute_node, guard_node, make_execute_node, make_guard_node
 from aegis_sql.graph.nodes.reflection import make_reflection_node
 from aegis_sql.graph.state import new_state
 
@@ -23,11 +23,68 @@ def test_guard_injects_limit_and_allows_select():
     assert "LIMIT" in out["selected_sql"].upper()
 
 
-def test_guard_blocks_write_and_marks_high_risk():
-    """写操作必须被拦下并记录高危原因（供 HITL 使用）。"""
-    out = guard_node({"selected_sql": "DELETE FROM schools"})
-    assert out["guardrail_passed"] is False
+def test_guard_allows_only_authorized_writes_to_reach_hitl(monkeypatch):
+    """授权自定义库的写操作通过静态 Guard，但必须先等待审批。"""
+    monkeypatch.setattr(
+        "aegis_sql.graph.nodes.guard_exec.is_write_enabled_database",
+        lambda db_id: db_id == "custom_db",
+    )
+    out = guard_node(
+        {
+            "db_id": "custom_db",
+            "selected_sql": "DELETE FROM schools",
+            "schema_catalog": {"schools": ["id", "name"]},
+        }
+    )
+    assert out["guardrail_passed"] is True
+    assert out["approval_required"] is True
+    assert out["sql_operation"] == "DELETE"
     assert out["high_risk_reason"]
+
+
+def test_guard_keeps_bird_and_unconfigured_databases_readonly(monkeypatch):
+    """即使 SQL 本身合法，未授权数据库也不能进入审批写入通道。"""
+    monkeypatch.setattr(
+        "aegis_sql.graph.nodes.guard_exec.is_write_enabled_database",
+        lambda _db_id: False,
+    )
+    out = guard_node(
+        {"db_id": "california_schools", "selected_sql": "DELETE FROM schools"}
+    )
+    assert out["guardrail_passed"] is False
+    assert out["approval_required"] is False
+    assert "始终只读" in out["exec_error"]
+
+
+def test_guard_binds_approval_to_exact_sql_and_database(monkeypatch):
+    """审批记录只对原 SQL 与原数据库有效；SQL 被修改后必须重新审批。"""
+    monkeypatch.setattr(
+        "aegis_sql.graph.nodes.guard_exec.is_write_enabled_database",
+        lambda _db_id: True,
+    )
+    guard = make_guard_node(limit=None)
+    approved = guard(
+        {
+            "db_id": "custom_db",
+            "selected_sql": "DELETE FROM schools",
+            "hitl_approved": True,
+            "approved_sql": "DELETE FROM schools",
+            "approved_db_id": "custom_db",
+        }
+    )
+    changed = guard(
+        {
+            "db_id": "custom_db",
+            "selected_sql": "DELETE FROM schools",
+            "hitl_approved": True,
+            "approved_sql": "DELETE FROM other_table",
+            "approved_db_id": "custom_db",
+        }
+    )
+    assert approved["approval_required"] is False
+    assert approved["guardrail_passed"] is True
+    assert changed["approval_required"] is True
+    assert changed["guardrail_passed"] is True
 
 
 def test_guard_uses_schema_catalog_to_reject_hallucinated_tables_and_columns():
@@ -54,12 +111,66 @@ def test_execute_runs_real_query_and_reports_error():
     assert "nope" in (bad["exec_error"] or "")
 
 
-def test_route_after_guard_respects_eval_mode():
-    """高危 + 非批跑 → 等审批；高危 + 批跑 → 直接终止（不能卡在 human-in-the-loop）。"""
-    risky = {"guardrail_passed": False, "high_risk_reason": "写操作"}
-    assert route_after_guard(risky) == "hitl"
-    assert route_after_guard(risky, eval_mode=True) == END
-    assert route_after_guard({"guardrail_passed": True}) == "execute"
+def test_route_after_guard_sends_only_approved_writes_to_hitl():
+    """SELECT 直接执行；可审批写操作等待 HITL；硬拒绝项直接结束。"""
+    assert route_after_guard(
+        {"guardrail_passed": True, "approval_required": False}
+    ) == "execute"
+    assert route_after_guard(
+        {"guardrail_passed": True, "approval_required": True}
+    ) == "hitl"
+    assert route_after_guard(
+        {"guardrail_passed": True, "approval_required": True},
+        eval_mode=True,
+    ) == END
+    assert route_after_guard(
+        {"guardrail_passed": False, "high_risk_reason": "ATTACH 禁止"}
+    ) == END
+
+
+def test_approved_hitl_routes_back_through_guard():
+    """审批通过后必须回到 Guard 复核，而不是直接进入 Execute。"""
+    assert route_after_hitl({"hitl_approved": True}) == "guard"
+    assert route_after_hitl({"hitl_approved": False}) == END
+
+
+def test_execute_node_uses_separate_read_and_approved_write_paths(monkeypatch):
+    """SELECT 使用只读执行器；写操作必须携带匹配的审批对象。"""
+    calls = []
+    monkeypatch.setattr(
+        "aegis_sql.graph.nodes.guard_exec.execute_readonly_sql",
+        lambda *args, **kwargs: {"ok": True, "columns": [], "rows": [], "row_count": 0},
+    )
+    monkeypatch.setattr(
+        "aegis_sql.graph.nodes.guard_exec.execute_approved_sql",
+        lambda db_id, sql, **kwargs: calls.append((db_id, sql, kwargs["approved"]))
+        or {"ok": True, "columns": [], "rows": [], "row_count": 0},
+    )
+    node = make_execute_node()
+    node(
+        {
+            "db_id": "custom_db",
+            "selected_sql": "DELETE FROM schools",
+            "sql_operation": "DELETE",
+            "hitl_approved": True,
+            "approved_sql": "DELETE FROM schools",
+            "approved_db_id": "custom_db",
+        }
+    )
+    node(
+        {
+            "db_id": "custom_db",
+            "selected_sql": "DELETE FROM schools",
+            "sql_operation": "DELETE",
+            "hitl_approved": True,
+            "approved_sql": "DELETE FROM another_table",
+            "approved_db_id": "custom_db",
+        }
+    )
+    assert calls == [
+        ("custom_db", "DELETE FROM schools", True),
+        ("custom_db", "DELETE FROM schools", False),
+    ]
 
 
 def test_route_after_execute_self_heal_and_fallback():
@@ -105,6 +216,119 @@ async def test_full_graph_self_heals_with_fake_llm():
     assert result["retry_count"] == 1
     assert result["exec_error"] is None
     assert result["exec_result"]["row_count"] >= 1
+
+async def test_graph_approves_write_then_rechecks_guard_before_execution(monkeypatch):
+    """图内闭环：写操作先挂起，批准后回 Guard，再调用写执行器。"""
+    from langgraph.checkpoint.memory import MemorySaver
+    from langgraph.types import Command
+
+    from aegis_sql.graph import builder
+
+    executed = []
+
+    async def fake_schema_node(state):
+        return {
+            "linked_schema": "TABLE schools(id INTEGER, name TEXT)",
+            "schema_catalog": {"schools": ["id", "name"]},
+            "value_hints": {},
+        }
+
+    def fake_execute_factory(**kwargs):
+        def execute(state):
+            executed.append(
+                (state["selected_sql"], state["approved_sql"], state["approved_db_id"])
+            )
+            return {
+                "exec_result": {
+                    "ok": True,
+                    "affected_rows": 1,
+                    "columns": [],
+                    "rows": [],
+                    "row_count": 0,
+                    "truncated": False,
+                },
+                "exec_error": None,
+            }
+
+        return execute
+
+    monkeypatch.setattr(builder, "make_schema_link_node", lambda **kwargs: fake_schema_node)
+    monkeypatch.setattr(builder, "make_execute_node", fake_execute_factory)
+    monkeypatch.setattr(
+        "aegis_sql.graph.nodes.guard_exec.is_write_enabled_database",
+        lambda db_id: db_id == "custom_db",
+    )
+
+    llm = GenericFakeChatModel(messages=iter([AIMessage(content="DELETE FROM schools")]))
+    graph = build_graph(
+        llm=llm,
+        enable_rag=False,
+        enable_multi=False,
+        checkpointer=MemorySaver(),
+    )
+    config = {"configurable": {"thread_id": "approved-write"}}
+
+    first = await graph.ainvoke(new_state("custom_db", "delete the test rows"), config)
+    interrupts = first.get("__interrupt__") or []
+    assert interrupts
+    assert interrupts[0].value["db_id"] == "custom_db"
+    assert interrupts[0].value["operation"] == "DELETE"
+    assert executed == []
+
+    resumed = await graph.ainvoke(Command(resume={"approved": True}), config)
+    assert executed == [
+        ("DELETE FROM schools", "DELETE FROM schools", "custom_db")
+    ]
+    assert "DELETE" in resumed["insight_summary"]
+    assert "影响 1 行" in resumed["insight_summary"]
+
+
+async def test_graph_rejects_write_without_execution_when_hitl_denied(monkeypatch):
+    """拒绝审批后图直接结束，不得调用写执行器。"""
+    from langgraph.checkpoint.memory import MemorySaver
+    from langgraph.types import Command
+
+    from aegis_sql.graph import builder
+
+    executed = []
+
+    async def fake_schema_node(state):
+        return {
+            "linked_schema": "TABLE schools(id INTEGER)",
+            "schema_catalog": {"schools": ["id"]},
+            "value_hints": {},
+        }
+
+    def fake_execute_factory(**kwargs):
+        def execute(state):
+            executed.append(state["selected_sql"])
+            return {"exec_result": {"ok": True}, "exec_error": None}
+
+        return execute
+
+    monkeypatch.setattr(builder, "make_schema_link_node", lambda **kwargs: fake_schema_node)
+    monkeypatch.setattr(builder, "make_execute_node", fake_execute_factory)
+    monkeypatch.setattr(
+        "aegis_sql.graph.nodes.guard_exec.is_write_enabled_database",
+        lambda _db_id: True,
+    )
+
+    llm = GenericFakeChatModel(messages=iter([AIMessage(content="DELETE FROM schools")]))
+    graph = build_graph(
+        llm=llm,
+        enable_rag=False,
+        enable_multi=False,
+        checkpointer=MemorySaver(),
+    )
+    config = {"configurable": {"thread_id": "rejected-write"}}
+
+    first = await graph.ainvoke(new_state("custom_db", "delete test rows"), config)
+    assert first.get("__interrupt__")
+    resumed = await graph.ainvoke(Command(resume={"approved": False}), config)
+
+    assert executed == []
+    assert resumed["hitl_approved"] is False
+
 
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 async def test_hitl_interrupt_and_reject_flow():
