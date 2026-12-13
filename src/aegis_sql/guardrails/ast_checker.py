@@ -28,22 +28,35 @@ HIGH_RISK_TYPES = (*WRITE_TYPES, *ALWAYS_DENIED_TYPES)
 
 def _write_operation(ast: exp.Expression) -> str | None:
     """只识别允许进入审批的写操作；其余管理语句保持硬拒绝。"""
+    operation = None
     if isinstance(ast, exp.Insert):
-        return "INSERT"
-    if isinstance(ast, exp.Update):
-        return "UPDATE"
-    if isinstance(ast, exp.Delete):
-        return "DELETE"
-    if isinstance(ast, exp.Create):
-        if str(ast.args.get("kind", "")).upper() == "TABLE" and not ast.args.get("temporary"):
-            return "CREATE TABLE"
-    if isinstance(ast, exp.Drop):
+        operation = "INSERT"
+    elif isinstance(ast, exp.Update):
+        operation = "UPDATE"
+    elif isinstance(ast, exp.Delete):
+        operation = "DELETE"
+    elif isinstance(ast, exp.Create):
+        target = ast.this.this if isinstance(ast.this, exp.Schema) else ast.this
+        is_temp = ast.args.get("temporary") or (
+            isinstance(target, exp.Table) and (target.db or "").casefold() == "temp"
+        )
+        if str(ast.args.get("kind", "")).upper() == "TABLE" and not is_temp:
+            operation = "CREATE TABLE"
+    elif isinstance(ast, exp.Drop):
         if str(ast.args.get("kind", "")).upper() == "TABLE":
-            return "DROP TABLE"
-    if isinstance(ast, exp.Alter):
+            operation = "DROP TABLE"
+    elif isinstance(ast, exp.Alter):
         if str(ast.args.get("kind", "")).upper() == "TABLE":
-            return "ALTER TABLE"
-    return None
+            operation = "ALTER TABLE"
+
+    target = ast.this.this if isinstance(ast.this, exp.Schema) else ast.this
+    if (
+        operation
+        and isinstance(target, exp.Table)
+        and (target.name or "").casefold().startswith("sqlite_")
+    ):
+        return None
+    return operation
 
 
 @dataclass(frozen=True)
