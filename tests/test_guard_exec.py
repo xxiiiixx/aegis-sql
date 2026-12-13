@@ -283,6 +283,59 @@ async def test_graph_approves_write_then_rechecks_guard_before_execution(monkeyp
     assert "影响 1 行" in resumed["insight_summary"]
 
 
+async def test_hitl_approval_cannot_be_reused_after_sql_changes(monkeypatch):
+    """挂起期间 SQL 被改动时，旧审批必须失效，不能执行新 SQL。"""
+    from langgraph.checkpoint.memory import MemorySaver
+    from langgraph.types import Command
+
+    from aegis_sql.graph import builder
+
+    executed = []
+
+    async def fake_schema_node(state):
+        return {
+            "linked_schema": "TABLE schools(id INTEGER)",
+            "schema_catalog": {"schools": ["id"]},
+            "value_hints": {},
+        }
+
+    def fake_execute_factory(**kwargs):
+        def execute(state):
+            executed.append(state["selected_sql"])
+            return {"exec_result": {"ok": True}, "exec_error": None}
+
+        return execute
+
+    monkeypatch.setattr(builder, "make_schema_link_node", lambda **kwargs: fake_schema_node)
+    monkeypatch.setattr(builder, "make_execute_node", fake_execute_factory)
+    monkeypatch.setattr(
+        "aegis_sql.graph.nodes.guard_exec.is_write_enabled_database",
+        lambda _db_id: True,
+    )
+
+    llm = GenericFakeChatModel(messages=iter([AIMessage(content="DELETE FROM schools")]))
+    graph = build_graph(
+        llm=llm,
+        enable_rag=False,
+        enable_multi=False,
+        checkpointer=MemorySaver(),
+    )
+    config = {"configurable": {"thread_id": "changed-approved-sql"}}
+
+    first = await graph.ainvoke(new_state("custom_db", "delete test rows"), config)
+    assert first.get("__interrupt__")
+    resumed = await graph.ainvoke(
+        Command(
+            update={"selected_sql": "DELETE FROM another_table"},
+            resume={"approved": True},
+        ),
+        config,
+    )
+
+    assert executed == []
+    assert resumed["hitl_approved"] is False
+
+
 async def test_graph_rejects_write_without_execution_when_hitl_denied(monkeypatch):
     """拒绝审批后图直接结束，不得调用写执行器。"""
     from langgraph.checkpoint.memory import MemorySaver
