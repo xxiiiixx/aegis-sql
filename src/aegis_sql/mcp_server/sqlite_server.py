@@ -1,7 +1,7 @@
-"""基于 FastMCP 的 SQLite 只读工具服务端。
+"""基于 FastMCP 的 SQLite 工具服务端。
 
-对 Agent 暴露三个工具：读结构、采样真实取值、执行只读查询。
-所有连接都用 file:...?mode=ro 打开，写操作在数据库层就失败——这是护栏之外的第二道防线。
+对 Agent / MCP 只暴露三个只读工具：读结构、采样真实取值、执行只读查询。
+图内审批写入使用独立的内部执行器，不注册为 MCP 工具；BIRD 数据库始终只读。
 """
 
 from __future__ import annotations
