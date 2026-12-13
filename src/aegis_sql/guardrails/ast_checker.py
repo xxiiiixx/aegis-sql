@@ -6,11 +6,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
 import sqlglot
 from sqlglot import exp
-from sqlglot.errors import ParseError
+from sqlglot.errors import OptimizeError, ParseError
+from sqlglot.optimizer.qualify import qualify
+from sqlglot.optimizer.scope import traverse_scope
 
 # 只读语句的根节点：普通查询，以及 UNION/INTERSECT/EXCEPT（共同父类 SetOperation）
 READ_ONLY_ROOTS = (exp.Select, exp.SetOperation)
@@ -41,7 +44,7 @@ class CheckResult:
 
 def check_sql(
     sql: str,
-    schema: dict[str, set[str]] | None = None,
+    schema: Mapping[str, Collection[str]] | None = None,
     limit: int | None = 100,
 ) -> CheckResult:
     """静态校验一条 SQL：多语句拦截 / 只读白名单 / LIMIT 注入 / 幻觉列检查。
@@ -88,7 +91,7 @@ def check_sql(
     if limit is not None and ast.args.get("limit") is None:
         ast = ast.limit(limit)
 
-    # 4. 表列存在性：只查“能确定归属”的列，避免把合法 SQL 误杀
+    # 4. 完整 Schema Catalog 校验：作用域解析由 SQLGlot 负责
     if schema:
         problem = _check_tables_and_columns(ast, schema)
         if problem:
@@ -107,75 +110,82 @@ def _parse_error_text(exc: ParseError) -> str:
     return detail
 
 
-def _check_tables_and_columns(ast: exp.Expression, schema: dict[str, set[str]]) -> str | None:
-    """比对 AST 里引用的表与列是否存在于已知 schema。
-    输入: ast (已解析且已注入 LIMIT 的语法树), schema ({表名: {列名}})
+def _check_tables_and_columns(
+    ast: exp.Expression, schema: Mapping[str, Collection[str]]
+) -> str | None:
+    """用 SQLGlot 的作用域解析器校验真实表列，正确处理 CTE / JOIN / 派生表。
+    输入: ast（只读查询 AST）, schema（完整 catalog：{表名: 列名集合/列表}）
     输出: 问题描述字符串；无问题返回 None
     步骤:
-      ├─ 1. 收集 CTE 别名，它们不是真实表，必须跳过
-      ├─ 2. 校验 FROM/JOIN 里的真实表是否存在
-      └─ 3. 收集 表别名 -> 表名 映射，逐个校验列是否属于该表
+      ├─ 1. 遍历 SQL scope，只对物理表来源做存在性检查；CTE / 派生表是 Scope，不当作真实表
+      ├─ 2. 把 catalog 转成 SQLGlot schema，由 Resolver 解析各 SELECT 的表别名与列归属
+      └─ 3. 让 SQLGlot 校验未知列、歧义列与 CTE / 子查询输出列
     """
-    known = {name.lower(): {c.lower() for c in cols} for name, cols in schema.items()}
-
-    cte_names = {
-        cte.alias_or_name.lower() for cte in ast.find_all(exp.CTE) if cte.alias_or_name
+    known = {
+        str(table).casefold(): {str(column).casefold() for column in columns}
+        for table, columns in schema.items()
     }
-    # CTE 引用时也可能起别名（如外层 FROM cards96 c），这个别名会遮蔽真实表别名，
-    # 必须记录下来，否则会把外层 c.n_cards 错判成 client.n_cards。
-    cte_aliases: set[str] = set()
-    for table in ast.find_all(exp.Table):
-        if (table.name or "").lower() in cte_names:
-            cte_aliases.add(table.alias_or_name.lower())
 
-    # 同一个别名可能在 CTE 内外复用（如 CTE 里 JOIN client c、外层 cards96 c），
-    # 所以别名 -> 表名必须是“一对多”，有歧义时宁可不判定，避免误杀合法 SQL。
-    alias_to_tables: dict[str, set[str]] = {}
-    referenced: list[str] = []
-    for table in ast.find_all(exp.Table):
-        name = (table.name or "").lower()
-        if not name or name in cte_names:
-            continue
-        alias = (table.alias_or_name or name).lower()
-        alias_to_tables.setdefault(alias, set()).add(name)
-        alias_to_tables.setdefault(name, set()).add(name)
-        referenced.append(name)
+    # 先逐 scope 检查物理表。CTE 与派生表在 SQLGlot 中解析为 Scope，
+    # 因此不会把它们的别名误当成数据库真实表名；同名 CTE 也可正确遮蔽物理表。
+    for scope in traverse_scope(ast):
+        try:
+            selected_sources = scope.selected_sources
+        except OptimizeError as exc:
+            return f"表别名冲突: {exc}"
 
-    missing = sorted({t for t in referenced if t not in known})
-    if missing:
-        return f"未知表: {', '.join(missing)}"
-
-    # 所有真实表的列并集，用于校验没有表前缀的裸列
-    all_columns = {c for t in referenced for c in known.get(t, set())}
-
-    # CTE / 子查询会在外层产生“新列名”（AS 别名），它们不是库里的真实列，
-    # 必须一并视为合法，否则合法的分层查询会被大面积误杀。
-    derived_names = {
-        (a.alias or "").lower() for a in ast.find_all(exp.Alias) if a.alias
-    }
-    for cte in ast.find_all(exp.CTE):
-        for name in cte.alias_column_names or []:
-            derived_names.add(name.lower())
-    allowed_unqualified = all_columns | derived_names
-
-    for column in ast.find_all(exp.Column):
-        col = (column.name or "").lower()
-        if col in ("", "*"):
-            continue
-        qualifier = (column.table or "").lower()
-        if qualifier:
-            if qualifier in cte_names or qualifier in cte_aliases:
-                continue  # CTE 或其别名会遮蔽真实表，列集合无法静态得知
-            tables = alias_to_tables.get(qualifier)
-            if not tables or len(tables) != 1:
-                continue  # 子查询别名或跨作用域重名，交由执行期报错
-            table = next(iter(tables))
-            if table not in known:
+        for alias, (_, source) in selected_sources.items():
+            if not isinstance(source, exp.Table):
                 continue
-            if col not in known[table]:
-                return f"未知列: {table}.{col}"
-        else:
-            if allowed_unqualified and col not in allowed_unqualified:
-                return f"未知列: {col}"
+
+            # SQLite 的表值函数（例如 json_each）不是 catalog 中的物理表。
+            if isinstance(source.this, exp.Func):
+                continue
+
+            table_name = (source.name or "").casefold()
+            if not table_name:
+                continue
+            if source.db and source.db.casefold() != "main":
+                return f"未知数据库: {source.db}"
+            if table_name not in known:
+                return f"未知表: {source.name or alias}"
+
+    # SQLite rowid 是隐式伪列（除 WITHOUT ROWID 表外）。将它们加入静态
+    # schema，避免把合法的 rowid 查询误报；最终有效性仍由 SQLite 执行期确认。
+    sqlglot_schema = {
+        "main": {
+            table: {
+                **{column: "TEXT" for column in columns},
+                "rowid": "INTEGER",
+                "_rowid_": "INTEGER",
+                "oid": "INTEGER",
+            }
+            for table, columns in known.items()
+        }
+    }
+
+    try:
+        # 只在副本上做名称解析，不改写真正要执行的 SQL。关闭星号展开，
+        # 避免大表 schema 造成不必要的 AST 膨胀。
+        qualify(
+            ast.copy(),
+            dialect="sqlite",
+            db="main",
+            schema=sqlglot_schema,
+            expand_stars=False,
+            quote_identifiers=False,
+            validate_qualify_columns=True,
+        )
+    except OptimizeError as exc:
+        message = str(exc)
+        if message.startswith("Unknown column:"):
+            return f"未知列: {message.partition(':')[2].strip()}"
+        if message.startswith("Ambiguous column"):
+            return f"列名不存在或存在歧义: {message}"
+        if message.startswith("Column '") and "could not be resolved" in message:
+            return f"列名无法解析: {message}"
+        if message.startswith("Unknown table:"):
+            return f"未知表: {message.partition(':')[2].strip()}"
+        return f"Schema 校验失败: {message}"
 
     return None

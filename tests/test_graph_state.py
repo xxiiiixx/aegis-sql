@@ -30,6 +30,7 @@ def test_new_state_has_expected_defaults():
     assert state["candidate_sqls"] == []
     assert state["retry_count"] == 0
     assert state["guardrail_passed"] is False
+    assert state["schema_catalog"] == {}
 
 
 def test_init_node_trims_query_and_appends_message():

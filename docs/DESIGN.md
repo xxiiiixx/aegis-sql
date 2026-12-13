@@ -13,10 +13,10 @@ AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究�
 | 模块 | 当前实现 | 边界 / 未完成项 |
 |---|---|---|
 | 配置 | config.py 使用 Pydantic Settings 读取 .env 和环境变量 | get_settings() 有进程内缓存；改环境变量后需重启进程或清缓存 |
-| Schema RAG | BM25、可选向量召回、RRF、外键扩展 | 向量检索需要配置 Embedding 并构建索引 |
+| Schema RAG | BM25、可选向量召回、RRF、外键扩展；主图同时保留完整表列 Catalog | 向量检索需要配置 Embedding 并构建索引 |
 | Value RAG | SQLite FTS5 值索引与查询词匹配 | 当前提示按列名聚合，尚未稳定保留表名作用域 |
 | SQL 生成 | LangGraph Send 派生 decompose 与 execution_plan 两个 Worker | Selector 的候选等价比较仍需加强 |
-| SQL Guard | SQLGlot AST 只读语句检查、LIMIT 注入 | 调用点尚未把完整 Schema Catalog 传给 check_sql() |
+| SQL Guard | SQLGlot AST 只读语句检查、LIMIT 注入、作用域感知的表列校验 | Selector 与 Guard 均使用完整 Schema Catalog；CTE / JOIN / 派生表由 SQLGlot Scope Resolver 解析 |
 | SQLite 执行 | mode=ro、超时 Progress Handler、行数截断、SQLite Authorizer | Authorizer 只为 execute_readonly_sql() 安装；其他元数据 helper 仍通过只读连接访问 |
 | 自愈 | 执行失败后 Reflection，随后固定回到 Guard | 当前路由把空结果也视为失败，需修正 |
 | HITL | 图内 interrupt() 与批准/拒绝状态路由 | 没有 FastAPI resume 接口或 UI；批准不能解除 Authorizer 对写操作的拒绝 |
@@ -103,7 +103,9 @@ flowchart LR
     Terms --> FTS["SQLite FTS5 值检索"]
     FK --> Schema["取回表结构并渲染"]
     FTS --> Schema
-    Schema --> Prompt["提供给 SQL Worker"]
+    Schema --> Prompt["召回表结构提供给 SQL Worker"]
+    Schema --> Catalog["完整 Schema Catalog"]
+    Catalog --> Selector["Selector / Guard 表列校验"]
 ~~~
 
 - BM25 语料来自表名、列名和数据库列说明。
@@ -117,7 +119,7 @@ flowchart LR
 
 当前安全边界由多层组成：
 
-1. **SQLGlot AST**：只在 LangGraph Selector / Guard 路径执行；仅允许 SELECT / SetOperation 查询根节点，拦截多语句与写/管理语句，并在生产模式为没有 LIMIT 的查询注入上限。当前主图没有把完整 Schema Catalog 传给 check_sql()，因此 AST 层的表列存在性检查尚未接入主流程。
+1. **SQLGlot AST**：仅允许 SELECT / SetOperation 查询根节点，拦截多语句与写/管理语句；生产模式在没有 LIMIT 时注入上限，并拒绝负数或无效的 LIMIT 配置（LIMIT 0 合法）。Selector 与 Guard 均使用完整 Schema Catalog 校验物理表和列，SQLGlot Scope Resolver 负责解析 JOIN 别名、CTE、派生表及相关子查询；
 2. **SQLite 只读连接**：使用 file:...?mode=ro 打开数据库。
 3. **SQLite Authorizer**：在 execute_readonly_sql() 上只允许 SELECT、READ、FUNCTION、RECURSIVE 操作；默认拒绝其他动作，包括 DML、DDL、ATTACH、DETACH、PRAGMA，并显式拒绝 load_extension。
 4. **执行资源控制**：Progress Handler 实现超时中断；查询结果行数限制为 1–10,000，采样值数量限制为 1–100。AST 注入上限允许 0（零行），拒绝负数。

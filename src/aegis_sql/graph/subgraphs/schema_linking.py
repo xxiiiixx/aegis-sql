@@ -1,6 +1,6 @@
 """Schema & Value RAG 子图：问题 → 候选表 → 表结构文本。
 
-子图有自己的 SchemaState，只把 linked_schema / value_hints 交回主图，避免中间噪声进 checkpoint。
+子图有自己的 SchemaState，只把 linked_schema / schema_catalog / value_hints 交回主图，避免中间检索噪声进 checkpoint。
 """
 
 from __future__ import annotations
@@ -60,9 +60,21 @@ def build_schema_subgraph(store: Any | None = None, top_k: int = 5):
         }
 
     async def node_render(state: SchemaState) -> dict:
-        tables = state.get("tables") or []
-        schema = get_database_schema(state["db_id"], tables=tables) if tables else {"tables": {}}
-        return {"linked_schema": render_linked_schema(schema, state.get("value_hints") or {})}
+        # Prompt 只展示检索命中的相关表；校验目录则始终取整库，避免 RAG 漏召回
+        # 某张合法表时，Guard 将其误判为幻觉表。
+        full_schema = get_database_schema(state["db_id"])
+        selected = set(state.get("tables") or [])
+        linked = {
+            "tables": {
+                name: info
+                for name, info in full_schema.get("tables", {}).items()
+                if name in selected
+            }
+        }
+        return {
+            "linked_schema": render_linked_schema(linked, state.get("value_hints") or {}),
+            "schema_catalog": schema_catalog_from_database_schema(full_schema),
+        }
 
     graph = StateGraph(SchemaState)
     graph.add_node("retrieve", node_retrieve)
@@ -71,6 +83,14 @@ def build_schema_subgraph(store: Any | None = None, top_k: int = 5):
     graph.add_edge("retrieve", "render")
     graph.add_edge("render", END)
     return graph.compile()
+
+
+def schema_catalog_from_database_schema(schema: dict[str, Any]) -> dict[str, list[str]]:
+    """把 SQLite 元数据转成 checkpoint 友好的完整 catalog（表名 -> 列名列表）。"""
+    return {
+        table: [column["name"] for column in info.get("columns", [])]
+        for table, info in schema.get("tables", {}).items()
+    }
 
 
 def full_schema_text(db_id: str) -> str:
@@ -87,7 +107,12 @@ def make_schema_link_node(store: Any | None = None, top_k: int = 5, use_rag: boo
     if not use_rag:
 
         async def schema_link_full(state: dict) -> dict:
-            return {"linked_schema": full_schema_text(state["db_id"]), "value_hints": {}}
+            schema = get_database_schema(state["db_id"])
+            return {
+                "linked_schema": render_linked_schema(schema, {}),
+                "schema_catalog": schema_catalog_from_database_schema(schema),
+                "value_hints": {},
+            }
 
         return schema_link_full
 
@@ -99,6 +124,7 @@ def make_schema_link_node(store: Any | None = None, top_k: int = 5, use_rag: boo
         )
         return {
             "linked_schema": out.get("linked_schema", ""),
+            "schema_catalog": out.get("schema_catalog", {}),
             "value_hints": out.get("value_hints", {}),
         }
 
