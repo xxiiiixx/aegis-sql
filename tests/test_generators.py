@@ -1,6 +1,7 @@
 """3.3 多路 SQL 生成与优选的测试（全部用假模型，零 API 消耗）。"""
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
@@ -160,6 +161,62 @@ async def test_selector_falls_back_when_judge_output_invalid():
     assert llm.calls == 1
     assert "schools" in out["selected_sql"]
 
+
+
+async def test_selector_explicit_none_disables_limit_injection(monkeypatch):
+    """显式传入 None 表示关闭 LIMIT 注入，且不读取生产默认配置。"""
+    monkeypatch.setattr(
+        "aegis_sql.graph.nodes.generators.get_settings",
+        lambda: pytest.fail("explicit None must not load the default limit"),
+    )
+    selector = make_selector(limit=None)
+    result = await selector(
+        {"candidate_sqls": [{"strategy": "single", "sql": "SELECT 1"}]}
+    )
+    assert result["guardrail_passed"] is True
+    assert "LIMIT" not in result["selected_sql"].upper()
+
+
+async def test_selector_omitted_limit_uses_configured_default(monkeypatch):
+    """不传 limit 时仍使用配置中的生产默认上限。"""
+    monkeypatch.setattr(
+        "aegis_sql.graph.nodes.generators.get_settings",
+        lambda: SimpleNamespace(sql_hard_limit=37),
+    )
+    selector = make_selector()
+    result = await selector(
+        {"candidate_sqls": [{"strategy": "single", "sql": "SELECT 1"}]}
+    )
+    assert result["guardrail_passed"] is True
+    assert result["selected_sql"].upper().endswith("LIMIT 37")
+
+
+@pytest.mark.parametrize(
+    ("eval_mode", "expected_limit"),
+    [(True, None), (False, 100)],
+)
+def test_build_graph_passes_mode_specific_limit_to_selector(
+    monkeypatch, eval_mode, expected_limit
+):
+    """Builder 必须把评测模式传给 Selector，生产模式继续使用配置上限。"""
+    received = {}
+
+    async def selector_node(state):
+        return {}
+
+    def fake_make_selector(*, limit, llm):
+        received["limit"] = limit
+        return selector_node
+
+    monkeypatch.setattr("aegis_sql.graph.builder.make_selector", fake_make_selector)
+    monkeypatch.setattr(
+        "aegis_sql.graph.builder.get_settings",
+        lambda: SimpleNamespace(sql_hard_limit=100),
+    )
+
+    build_graph(llm=object(), eval_mode=eval_mode, enable_rag=False)
+
+    assert received["limit"] == expected_limit
 
 
 async def test_selector_preserves_explicit_zero_limit():
