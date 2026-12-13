@@ -154,3 +154,17 @@ def test_cte_can_shadow_a_physical_table_name():
         "SELECT c.CDSCode FROM schools AS c"
     )
     assert check_sql(sql, schema=SCHEMA).ok is True
+
+
+def test_limit_none_disables_injection():
+    """评测模式传入 None 时，不应自动添加 LIMIT。"""
+    result = check_sql("SELECT School FROM schools", limit=None)
+    assert result.ok is True
+    assert "LIMIT" not in result.safe_sql.upper()
+
+
+def test_unqualified_hallucinated_column_rejected():
+    """没有表前缀的幻觉列也应在 schema 能确定时被拦截。"""
+    result = check_sql("SELECT nonexistent FROM schools", schema=SCHEMA)
+    assert result.ok is False
+    assert "未知列" in result.reason
