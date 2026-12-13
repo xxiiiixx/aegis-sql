@@ -39,6 +39,8 @@ def init_node(state: AgentState) -> dict[str, Any]:
         # 外部输入不能伪造审批状态；只有本次图内 interrupt 恢复才能写入审批绑定。
         "approval_required": False,
         "hitl_approved": False,
+        "pending_approval_sql": "",
+        "pending_approval_db_id": "",
         "approved_sql": "",
         "approved_db_id": "",
         "sql_operation": "",
