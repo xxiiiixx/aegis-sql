@@ -27,14 +27,22 @@ async def test_full_schema_mode_does_not_build_rag_subgraph(monkeypatch):
         unexpected_build,
     )
     monkeypatch.setattr(
-        "aegis_sql.graph.subgraphs.schema_linking.full_schema_text",
-        lambda db_id: f"schema for {db_id}",
+        "aegis_sql.graph.subgraphs.schema_linking.get_database_schema",
+        lambda db_id: {
+            "db_id": db_id,
+            "tables": {
+                "schools": {
+                    "columns": [{"name": "School", "type": "TEXT"}],
+                    "foreign_keys": [],
+                }
+            },
+        },
     )
     node = make_schema_link_node(use_rag=False)
-    assert await node({"db_id": "sample_db"}) == {
-        "linked_schema": "schema for sample_db",
-        "value_hints": {},
-    }
+    out = await node({"db_id": "sample_db"})
+    assert out["linked_schema"].startswith("-- 可用表结构 --")
+    assert out["value_hints"] == {}
+    assert out["schema_catalog"] == {"schools": ["School"]}
 
 
 def _pg_up() -> bool:
@@ -86,6 +94,8 @@ async def test_main_graph_populates_linked_schema():
     )
     assert result["linked_schema"].startswith("-- 可用表结构 --")
     assert isinstance(result["value_hints"], dict)
+    assert "schools" in result["schema_catalog"]
+    assert "School" in result["schema_catalog"]["schools"]
 
 
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
