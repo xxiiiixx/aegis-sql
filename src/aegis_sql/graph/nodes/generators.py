@@ -32,6 +32,13 @@ JUDGE_SYSTEM_PROMPT = (
     "只输出 JSON：{\"choice\": \"A\" 或 \"B\", \"reason\": \"一句话\"}"
 )
 
+class _DefaultLimit:
+    """标记调用者未指定 limit；与显式 None（关闭注入）区分。"""
+
+
+_DEFAULT_LIMIT = _DefaultLimit()
+
+
 STRATEGIES: dict[str, str] = {
     "decompose": "先把问题拆成子问题，再逐步组合成一条 SQL。",
     "execution_plan": "先想清楚过滤条件与聚合层级（WHERE → GROUP BY → HAVING → ORDER BY），再写 SQL。",
@@ -110,9 +117,12 @@ def fanout_sql_workers(state: AgentState, strategies: list[str] | None = None) -
     ]
 
 
-def make_selector(limit: int | None = None, llm: BaseChatModel | None = None):
-    """构造 Selector 节点：护栏过滤 → 结果比较 → 分歧时请 LLM 裁判。"""
-    sql_limit = get_settings().sql_hard_limit if limit is None else limit
+def make_selector(
+    limit: int | None | _DefaultLimit = _DEFAULT_LIMIT,
+    llm: BaseChatModel | None = None,
+):
+    """构造 Selector；省略 limit 时使用生产默认值，显式 None 时关闭注入。"""
+    sql_limit = get_settings().sql_hard_limit if isinstance(limit, _DefaultLimit) else limit
 
     async def selector(state: AgentState) -> dict:
         candidates = list(state.get("candidate_sqls") or [])
