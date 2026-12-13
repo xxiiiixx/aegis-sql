@@ -157,9 +157,11 @@ def test_approved_hitl_routes_back_through_guard():
 def test_execute_node_uses_separate_read_and_approved_write_paths(monkeypatch):
     """SELECT 使用只读执行器；写操作必须携带匹配的审批对象。"""
     calls = []
+    read_calls = []
     monkeypatch.setattr(
         "aegis_sql.graph.nodes.guard_exec.execute_readonly_sql",
-        lambda *args, **kwargs: {"ok": True, "columns": [], "rows": [], "row_count": 0},
+        lambda db_id, sql, **kwargs: read_calls.append((db_id, sql))
+        or {"ok": True, "columns": [], "rows": [], "row_count": 0},
     )
     monkeypatch.setattr(
         "aegis_sql.graph.nodes.guard_exec.execute_approved_sql",
@@ -187,6 +189,14 @@ def test_execute_node_uses_separate_read_and_approved_write_paths(monkeypatch):
             "approved_db_id": "custom_db",
         }
     )
+    node(
+        {
+            "db_id": "custom_db",
+            "selected_sql": "SELECT 1",
+            "sql_operation": "SELECT",
+        }
+    )
+    assert read_calls == [("custom_db", "SELECT 1")]
     assert calls == [
         ("custom_db", "DELETE FROM schools", True),
         ("custom_db", "DELETE FROM schools", False),
