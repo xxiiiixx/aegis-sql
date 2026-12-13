@@ -117,27 +117,27 @@ def _check_tables_and_columns(ast: exp.Expression, schema: dict[str, set[str]]) 
     cte_names = {
         cte.alias_or_name.lower() for cte in ast.find_all(exp.CTE) if cte.alias_or_name
     }
-    # CTE 引用时也可能起别名（如外层 FROM cards96 c），这个别名会遮蔽真实表别名，
-    # 必须记录下来，否则会把外层 c.n_cards 错判成 client.n_cards。
+    # 一次遍历同时处理 CTE 别名和真实表，避免重复扫描 AST。
+    # CTE 引用也可能起别名（如外层 FROM cards96 c），该别名会遮蔽真实表别名。
+    # 同一别名可能跨 CTE 作用域复用，因此映射保留为集合；有歧义时不做列归属判断。
     cte_aliases: set[str] = set()
-    for table in ast.find_all(exp.Table):
-        if (table.name or "").lower() in cte_names:
-            cte_aliases.add(table.alias_or_name.lower())
-
-    # 同一个别名可能在 CTE 内外复用（如 CTE 里 JOIN client c、外层 cards96 c），
-    # 所以别名 -> 表名必须是“一对多”，有歧义时宁可不判定，避免误杀合法 SQL。
     alias_to_tables: dict[str, set[str]] = {}
-    referenced: list[str] = []
+    referenced: set[str] = set()
+
     for table in ast.find_all(exp.Table):
         name = (table.name or "").lower()
-        if not name or name in cte_names:
+        if not name:
             continue
+        if name in cte_names:
+            cte_aliases.add(table.alias_or_name.lower())
+            continue
+
         alias = (table.alias_or_name or name).lower()
         alias_to_tables.setdefault(alias, set()).add(name)
         alias_to_tables.setdefault(name, set()).add(name)
-        referenced.append(name)
+        referenced.add(name)
 
-    missing = sorted({t for t in referenced if t not in known})
+    missing = sorted(t for t in referenced if t not in known)
     if missing:
         return f"未知表: {', '.join(missing)}"
 
