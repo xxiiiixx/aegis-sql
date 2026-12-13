@@ -9,10 +9,10 @@ import json
 import re
 from typing import Any
 
+import sqlglot
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.types import Send
-import sqlglot
 from sqlglot.errors import ParseError
 
 from aegis_sql.config import get_settings
@@ -28,12 +28,12 @@ SYSTEM_PROMPT = (
 )
 
 JUDGE_SYSTEM_PROMPT = (
-    "你是 SQL 评审。根据用户问题、业务口径和两个候选的 SQL 与执行预览，判断哪一条更可能正确。\\n"
+    "你是 SQL 评审。根据用户问题、业务口径和两个候选的 SQL 与执行预览，判断哪一条更可能正确。\n"
     "按优先级检查：①输出列是否与问题要求一致 ②过滤条件是否覆盖题面限定 "
-    "③聚合口径（AVG vs SUM/COUNT、NULL、×100）④行数与排序是否符合题面。\\n"
+    "③聚合口径（AVG vs SUM/COUNT、NULL、×100）④行数与排序是否符合题面。\n"
     "注意：预览可能截断或执行失败。必须读取执行状态、列结构和截断标记；"
-    "预览不完整或元数据未知时，不能把两条 SQL 认定为等价，应结合 SQL 逻辑选择更可能正确且可执行的一条。\\n"
-    "只输出 JSON：{\\\"choice\\\": \\\"A\\\" 或 \\\"B\\\", \\\"reason\\\": \\\"一句话\\\"}"
+    "预览不完整或元数据未知时，不能把两条 SQL 认定为等价，应结合 SQL 逻辑选择更可能正确且可执行的一条。\n"
+    "只输出 JSON：{\"choice\": \"A\" 或 \"B\", \"reason\": \"一句话\"}"
 )
 
 class _DefaultLimit:
@@ -248,7 +248,7 @@ def _preview_prompt(label: str, preview: dict[str, Any]) -> str:
     row_count = preview.get("row_count")
     rows = preview.get("rows") or []
     error = preview.get("error") or "无"
-    return "\\n".join(
+    return "\n".join(
         [
             f"候选 {label}:",
             f"  执行成功: {'是' if ok else '否'}",
@@ -272,7 +272,7 @@ async def _pick_with_judge(llm: BaseChatModel, state: AgentState, valid: list[di
     ):
         return valid[0]  # 完整结果、列结构与排序语义均一致，没必要花钱
 
-    prompt = "\\n".join(
+    prompt = "\n".join(
         [
             f"问题: {state.get('rewritten_query') or state.get('user_query', '')}",
             f"业务口径: {state.get('evidence') or '(无)'}",
@@ -288,7 +288,7 @@ async def _pick_with_judge(llm: BaseChatModel, state: AgentState, valid: list[di
         response = await llm.ainvoke(
             [SystemMessage(content=JUDGE_SYSTEM_PROMPT), HumanMessage(content=prompt)]
         )
-        match = re.search(r"\\{.*\\}", str(response.content), re.DOTALL)
+        match = re.search(r"\{.*\}", str(response.content), re.DOTALL)
         verdict = json.loads(match.group(0)) if match else {}
         return valid[1] if verdict.get("choice") == "B" else valid[0]
     except Exception:  # noqa: BLE001 - 裁判失败时退回第一条合法候选
