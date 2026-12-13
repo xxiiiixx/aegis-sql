@@ -14,6 +14,7 @@ from aegis_sql.graph.nodes.generators import (
     extract_sql,
     fanout_sql_workers,
     make_selector,
+    _preview,
 )
 from aegis_sql.graph.state import new_state
 
@@ -99,9 +100,11 @@ class _CountingLLM:
     def __init__(self, content: str):
         self.content = content
         self.calls = 0
+        self.messages = []
 
     async def ainvoke(self, messages):
         self.calls += 1
+        self.messages.append(messages)
         return AIMessage(content=self.content)
 
 
@@ -258,3 +261,175 @@ async def test_selector_accepts_cte_and_derived_table_with_catalog():
         }
     )
     assert out["guardrail_passed"] is True
+
+def _preview_result(
+    rows, columns=("value",), *, truncated=False, ok=True, error=None, row_count=None
+):
+    return {
+        "ok": ok,
+        "rows": rows,
+        "columns": list(columns),
+        "row_count": len(rows) if row_count is None else row_count,
+        "truncated": truncated,
+        "error": error,
+    }
+
+
+async def _select_with_previews(monkeypatch, sql_a, sql_b, preview_a, preview_b):
+    previews = {sql_a: preview_a, sql_b: preview_b}
+    monkeypatch.setattr(
+        "aegis_sql.graph.nodes.generators._preview",
+        lambda db_id, sql: previews[sql],
+    )
+    llm = _CountingLLM('{"choice": "B", "reason": "test"}')
+    selector = make_selector(limit=None, llm=llm)
+    out = await selector(
+        {
+            "db_id": "sample_db",
+            "candidate_sqls": [
+                {"strategy": "a", "sql": sql_a},
+                {"strategy": "b", "sql": sql_b},
+            ],
+        }
+    )
+    return out, llm
+
+
+def test_preview_preserves_truncation_and_execution_error(monkeypatch):
+    """Preview 必须保留 SQLite 的截断标记与执行错误。"""
+    monkeypatch.setattr(
+        "aegis_sql.graph.nodes.generators.execute_readonly_sql",
+        lambda *args, **kwargs: {
+            "ok": True,
+            "columns": ["value"],
+            "rows": [[1]],
+            "row_count": 1,
+            "truncated": True,
+        },
+    )
+    preview = _preview("sample_db", "SELECT 1")
+    assert preview["truncated"] is True
+    assert preview["row_count"] == 1
+
+    monkeypatch.setattr(
+        "aegis_sql.graph.nodes.generators.execute_readonly_sql",
+        lambda *args, **kwargs: {"ok": False, "error": "OperationalError: timeout"},
+    )
+    failed = _preview("sample_db", "SELECT 1")
+    assert failed["ok"] is False
+    assert failed["error"] == "OperationalError: timeout"
+    assert failed["truncated"] is None
+
+
+async def test_selector_calls_judge_when_output_columns_differ(monkeypatch):
+    """即使行数据相同，输出列名不同也不能认定等价。"""
+    out, llm = await _select_with_previews(
+        monkeypatch,
+        "SELECT 1 AS customer",
+        "SELECT 1 AS account",
+        _preview_result([[1]], columns=["customer"]),
+        _preview_result([[1]], columns=["account"]),
+    )
+    assert llm.calls == 1
+    assert out["selected_sql"] == "SELECT 1 AS account"
+
+
+async def test_selector_calls_judge_when_identical_previews_are_truncated(monkeypatch):
+    """两份截断预览即使完全相同，也不能证明完整结果等价。"""
+    out, llm = await _select_with_previews(
+        monkeypatch,
+        "SELECT 1 AS value",
+        "SELECT 1 AS value UNION ALL SELECT 2 AS value",
+        _preview_result([[1]], truncated=True, row_count=200),
+        _preview_result([[1]], truncated=True, row_count=200),
+    )
+    assert llm.calls == 1
+    assert out["selected_sql"]
+
+
+async def test_selector_calls_judge_when_row_counts_differ(monkeypatch):
+    """完整结果的行数不同，必须进入 Judge。"""
+    _, llm = await _select_with_previews(
+        monkeypatch,
+        "SELECT 1 AS value",
+        "SELECT 1 AS value UNION ALL SELECT 2 AS value",
+        _preview_result([[1]]),
+        _preview_result([[1], [2]]),
+    )
+    assert llm.calls == 1
+
+
+async def test_selector_preserves_order_for_ordered_queries(monkeypatch):
+    """两条 SQL 都有 ORDER BY 时，必须按结果原顺序比较。"""
+    sql_a = "SELECT 1 AS value UNION ALL SELECT 2 AS value ORDER BY value ASC"
+    sql_b = "SELECT 1 AS value UNION ALL SELECT 2 AS value ORDER BY value DESC"
+    _, llm = await _select_with_previews(
+        monkeypatch,
+        sql_a,
+        sql_b,
+        _preview_result([[1], [2]]),
+        _preview_result([[2], [1]]),
+    )
+    assert llm.calls == 1
+
+
+async def test_selector_calls_judge_when_only_one_query_has_order_by(monkeypatch):
+    """一条 SQL 明确排序、另一条没有排序保证时，不能跳过 Judge。"""
+    sql_a = "SELECT 1 AS value UNION ALL SELECT 2 AS value ORDER BY value ASC"
+    sql_b = "SELECT 1 AS value UNION ALL SELECT 2 AS value"
+    _, llm = await _select_with_previews(
+        monkeypatch,
+        sql_a,
+        sql_b,
+        _preview_result([[1], [2]]),
+        _preview_result([[1], [2]]),
+    )
+    assert llm.calls == 1
+
+
+async def test_selector_skips_judge_for_complete_unordered_equal_results(monkeypatch):
+    """无 ORDER BY 时，完整结果可按多重集合比较，顺序不同不影响等价。"""
+    sql_a = "SELECT 1 AS value UNION ALL SELECT 2 AS value"
+    sql_b = "SELECT 2 AS value UNION ALL SELECT 1 AS value"
+    _, llm = await _select_with_previews(
+        monkeypatch,
+        sql_a,
+        sql_b,
+        _preview_result([[1], [2]]),
+        _preview_result([[2], [1]]),
+    )
+    assert llm.calls == 0
+
+
+async def test_selector_calls_judge_when_preview_execution_fails(monkeypatch):
+    """任一预执行失败都不能直接选第一条并假定结果可比。"""
+    sql_a = "SELECT 1 AS value"
+    sql_b = "SELECT 2 AS value"
+    out, llm = await _select_with_previews(
+        monkeypatch,
+        sql_a,
+        sql_b,
+        _preview_result([[1]]),
+        _preview_result([], ok=False, error="OperationalError: timeout"),
+    )
+    assert llm.calls == 1
+    assert out["selected_sql"] == sql_b
+    prompt = str(llm.messages[0])
+    assert "OperationalError: timeout" in prompt
+    assert "输出列" in prompt
+    assert "截断" in prompt
+
+
+async def test_selector_requires_known_complete_row_count_to_skip_judge(monkeypatch):
+    """缺少截断状态或行数元数据时，不能把两份预览当作完整结果。"""
+    preview_a = _preview_result([[1]])
+    preview_b = _preview_result([[1]])
+    preview_b["truncated"] = None
+    _, llm = await _select_with_previews(
+        monkeypatch,
+        "SELECT 1 AS value",
+        "SELECT 1 AS value UNION ALL SELECT 1 AS value",
+        preview_a,
+        preview_b,
+    )
+    assert llm.calls == 1
