@@ -92,6 +92,7 @@ async def test_mcp_client_lists_three_tools():
     async with Client(mcp) as client:
         names = {tool.name for tool in await client.list_tools()}
         assert {"get_database_schema", "sample_table_values", "execute_readonly_sql"} <= names
+        assert "execute_approved_sql" not in names
 
 
 @pytest.mark.skipif(not DATA_OK, reason="BIRD Mini-Dev 数据未下载")

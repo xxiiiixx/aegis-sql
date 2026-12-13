@@ -1,6 +1,6 @@
 # AegisSQL
 
-AegisSQL 是一个基于 LangGraph 的 Text-to-SQL 研究原型：将自然语言问题转换为 SQLite 查询，并通过 Schema 检索、SQL 安全检查、只读执行和错误自愈生成结果摘要。当前主要以 BIRD Mini-Dev 作为开发与评测数据集。
+AegisSQL 是一个基于 LangGraph 的 Text-to-SQL 研究原型：将自然语言问题转换为 SQLite SQL，并通过 Schema 检索、SQL 安全检查、只读查询或审批写入和错误自愈生成结果摘要。当前主要以 BIRD Mini-Dev 作为开发与评测数据集，BIRD 数据库始终只读。
 
 > **项目状态：研究原型，尚不是可直接部署的 Web 产品。** 当前有 LangGraph Agent、RAG、SQLite MCP 工具、PostgreSQL 记忆封装和评测脚本；FastAPI HTTP API、SSE 服务、审批 API 和前端尚未实现。
 
@@ -8,8 +8,8 @@ AegisSQL 是一个基于 LangGraph 的 Text-to-SQL 研究原型：将自然语�
 
 - **Schema / Value Retrieval**：BM25、可选 pgvector 向量召回、RRF 融合、外键扩展和 SQLite FTS5 值检索。
 - **SQL Generation**：LangGraph Send 并行生成候选 SQL，并由 Selector 选择候选。
-- **SQL Guardrails**：SQLGlot AST 检查、生产模式 LIMIT 注入，以及 SQLite 只读连接和 Authorizer 底层权限限制。
-- **Execution & Self-healing**：只读执行、超时中断、结果截断标记；执行错误进入 Reflection 重试环。
+- **SQL Guardrails**：SELECT 直接执行；DML 与普通表 DDL 需要 HITL 审批；ATTACH / DETACH / PRAGMA 等危险操作始终拒绝。
+- **Execution & Self-healing**：SELECT 走只读连接；审批写入只对显式授权的非 BIRD 数据库开放，并在事务中执行；超时中断、结果截断标记和执行错误自愈均保留。
 - **Graph-level HITL**：LangGraph interrupt() / Command(resume=...) 节点机制已存在，但目前没有 HTTP API 或 UI 来承接用户审批。
 - **Evaluation**：BIRD Mini-Dev EX 跑批和 Schema Recall 评测脚本。
 - **Persistence**：open_memory() 封装 PostgreSQL Checkpointer 与 Store；是否启用向量索引取决于 Embedding 配置。
@@ -24,11 +24,13 @@ flowchart TD
     Retrieval --> Workers["Send 并行 SQL Workers"]
     Workers --> Selector["Selector"]
     Selector --> Guard["SQLGlot AST Guard"]
-    Guard -->|通过| Execute["SQLite mode=ro + Authorizer"]
-    Guard -->|高危且非 eval_mode| HITL["LangGraph interrupt"]
-    HITL -->|批准| Execute
+    Guard -->|SELECT 通过| Execute["SELECT mode=ro / 审批写入 mode=rw"]
+    Guard -->|授权库写操作| HITL["LangGraph interrupt"]
+    HITL -->|批准| Guard
     HITL -->|拒绝| End["结束"]
-    Execute -->|错误 / 当前实现中的空结果| Reflect["Reflection"]
+    Guard -->|审批绑定复核通过| Execute
+    Guard -->|危险 / 未授权| End
+    Execute -->|执行错误| Reflect["Reflection"]
     Reflect --> Guard
     Execute -->|成功且非空| Insight["Insight + 可选 ECharts 配置"]
     Insight --> End
@@ -127,9 +129,18 @@ uv run python -m aegis_sql.mcp_server.sqlite_server
 
 ## 安全边界
 
-- SQL AST 层只接受查询类语句。
-- SQLite 执行使用 mode=ro，并安装 Authorizer：仅放行查询所需的 SELECT、READ、FUNCTION 和 RECURSIVE 操作；写入、DDL、ATTACH/DETACH、PRAGMA 和 load_extension 均被拒绝。
-- 人工批准不能覆盖 SQLite Authorizer 的硬性拒绝规则。当前 HITL 只是图内中断机制，不是已完成的用户审批产品流程。
+- SQL AST 层允许 SELECT 自动执行；INSERT / UPDATE / DELETE 与普通表 CREATE / DROP / ALTER TABLE 需要审批。
+- SELECT 始终使用 mode=ro；审批写入使用独立 mode=rw 事务通道，只允许 SQL_WRITE_ENABLED_DB_IDS 白名单中的非 BIRD 数据库。
+- BIRD 数据库始终只读。ATTACH / DETACH / PRAGMA / load_extension、临时表和未支持 DDL 始终拒绝。
+- 审批绑定具体 SQL 与 db_id，批准后重新经过 Guard；审批写入执行器不作为 MCP 工具暴露。当前仍没有 HTTP 审批 API 或 UI。
+
+配置示例：
+
+~~~dotenv
+SQL_WRITE_ENABLED_DB_IDS=customer_db,inventory_db
+~~~
+
+自定义数据库文件放在 `AEGIS_DATA_DIR/minidev/MINIDEV/dev_databases/<db_id>/<db_id>.sqlite`，且不能出现在官方 `dev_tables.json` 中。配置为空时所有数据库均只读。
 
 ## 文档
 

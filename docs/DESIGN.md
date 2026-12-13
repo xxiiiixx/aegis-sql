@@ -4,7 +4,7 @@
 
 ## 1. 项目定位
 
-AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究原型。它尝试把自然语言问题转换成 SQLite 查询，并通过 Schema 检索、SQL 生成、静态安全检查、只读执行、自愈和结果摘要形成一条可测试的 Agent 流程。
+AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究原型。它将自然语言问题转换成 SQLite SQL，并通过 Schema 检索、SQL 生成、静态安全检查、只读查询或审批写入、自愈和结果摘要形成一条可测试的 Agent 流程。
 
 当前重点是验证 Agent 与检索/执行算法，不是已经完成的企业级 Web 产品。FastAPI、SSE、Langfuse 和 Next.js 目前属于后续规划。
 
@@ -16,10 +16,10 @@ AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究�
 | Schema RAG | BM25、可选向量召回、RRF、外键扩展；主图同时保留完整表列 Catalog | 向量检索需要配置 Embedding 并构建索引 |
 | Value RAG | SQLite FTS5 值索引与查询词匹配 | 提示按 table.column 聚合，避免跨表同名列混淆 |
 | SQL 生成 | LangGraph Send 派生 decompose 与 execution_plan 两个 Worker | Selector 的候选等价比较仍需加强 |
-| SQL Guard | SQLGlot AST 只读语句检查、LIMIT 注入、作用域感知的表列校验 | Selector 与 Guard 均使用完整 Schema Catalog；CTE / JOIN / 派生表由 SQLGlot Scope Resolver 解析 |
-| SQLite 执行 | mode=ro、超时 Progress Handler、行数截断、SQLite Authorizer | Authorizer 只为 execute_readonly_sql() 安装；其他元数据 helper 仍通过只读连接访问 |
+| SQL Guard | SELECT 直接通过；DML 与 CREATE / DROP / ALTER TABLE 需要审批；ATTACH / DETACH / PRAGMA 等硬拒绝 | Selector 与 Guard 均使用完整 Schema Catalog；查询及写入目标表/列均在执行前校验 |
+| SQLite 执行 | SELECT 使用 mode=ro；审批写入使用 mode=rw、事务、超时 Progress Handler 与 SQLite Authorizer | 写入仅对 SQL_WRITE_ENABLED_DB_IDS 中的非 BIRD 数据库开放；MCP 仍只暴露只读执行工具 |
 | 自愈 | 执行失败后 Reflection，随后固定回到 Guard | 执行成功但返回零行时作为合法结果进入 Insight |
-| HITL | 图内 interrupt() 与批准/拒绝状态路由 | 没有 FastAPI resume 接口或 UI；批准不能解除 Authorizer 对写操作的拒绝 |
+| HITL | 图内 interrupt()；写操作审批绑定 SQL / db_id，批准后回 Guard 复核 | 没有 FastAPI resume 接口或 UI；BIRD 与危险操作始终拒绝 |
 | Insight | LLM 生成文字摘要；按结果形状生成简单 ECharts 柱状图配置 | 没有前端负责渲染 |
 | 持久化 | open_memory() 封装共享 PostgreSQL 连接池、AsyncPostgresSaver 与 AsyncPostgresStore | 尚未由 Web 应用 lifespan 统一管理 |
 | 评测 | BIRD EX 跑批、Schema Recall 脚本、G0–G3 配置 | 评测结果需结合配置、样本和运行方差解释 |
@@ -71,10 +71,12 @@ flowchart TD
     Schema --> Workers["Send：SQL Workers 并行生成"]
     Workers --> Selector["selector：SQL 静态过滤与候选选择"]
     Selector --> Guard["guard：SQLGlot 检查 / LIMIT"]
-    Guard -->|通过| Execute["execute：SQLite 只读执行"]
-    Guard -->|高危且非 eval_mode| HITL["hitl：LangGraph interrupt"]
-    HITL -->|approved| Execute
+    Guard -->|SELECT 通过| Execute["execute：SELECT mode=ro / 审批写入 mode=rw"]
+    Guard -->|授权库中的写操作| HITL["hitl：LangGraph interrupt"]
+    HITL -->|approved| Guard
     HITL -->|rejected| End["END"]
+    Guard -->|审批对象复核通过| Execute
+    Guard -->|未授权 / 危险 SQL| End
     Execute -->|执行成功（包括空结果）| Insight["insight：摘要 / 图表配置"]
     Execute -->|执行错误且可重试| Reflect["reflect：重写 SQL"]
     Reflect --> Guard
@@ -119,25 +121,35 @@ flowchart LR
 
 当前安全边界由多层组成：
 
-1. **SQLGlot AST**：仅允许 SELECT / SetOperation 查询根节点，拦截多语句与写/管理语句；生产模式在没有 LIMIT 时注入上限，并拒绝负数或无效的 LIMIT 配置（LIMIT 0 合法）。Selector 与 Guard 均使用完整 Schema Catalog 校验物理表和列，SQLGlot Scope Resolver 负责解析 JOIN 别名、CTE、派生表及相关子查询；
-2. **SQLite 只读连接**：使用 file:...?mode=ro 打开数据库。
-3. **SQLite Authorizer**：在 execute_readonly_sql() 上只允许 SELECT、READ、FUNCTION、RECURSIVE 操作；默认拒绝其他动作，包括 DML、DDL、ATTACH、DETACH、PRAGMA，并显式拒绝 load_extension。
-4. **执行资源控制**：Progress Handler 实现超时中断；查询结果行数限制为 1–10,000，采样值数量限制为 1–100。AST 注入上限允许 0（零行），拒绝负数。
+1. **SQLGlot AST**：SELECT / SetOperation 直接通过；INSERT / UPDATE / DELETE 与 CREATE / DROP / ALTER TABLE 只有显式启用写操作时才标记为需审批。多语句、ATTACH、DETACH、PRAGMA、临时表和未支持的 DDL 始终拒绝。SELECT 在生产模式下按需注入 LIMIT；写操作不注入 LIMIT。
+2. **只读执行通道**：execute_readonly_sql() 使用 file:...?mode=ro，只允许 SELECT、READ、FUNCTION、RECURSIVE；即使有人绕过图内审批，直接调用 MCP 工具也不能写库。
+3. **审批写入通道**：execute_approved_sql() 不注册为 MCP 工具。只有图内收到明确批准、恢复请求回传与 SQL + db_id 绑定的 approval_id、审批记录仍与当前 SQL / db_id 一致，且 db_id 在 SQL_WRITE_ENABLED_DB_IDS 白名单中时才会执行。BIRD dev_tables.json 中的数据库始终只读，不能通过配置覆盖。
+4. **SQLite Authorizer**：写入通道只允许 main 数据库中的 INSERT / UPDATE / DELETE 与普通表 CREATE / DROP / ALTER；ATTACH、DETACH、PRAGMA、load_extension、临时表、虚拟表和其他 DDL 仍然拒绝。
+5. **事务与资源控制**：写操作使用 BEGIN IMMEDIATE；成功提交，SQL 执行失败时回滚。Progress Handler 实现超时中断；返回行数限制为 1–10,000。SELECT 的 AST 注入上限允许 0（零行），拒绝负数。
+
+写权限配置示例：
+
+~~~dotenv
+SQL_WRITE_ENABLED_DB_IDS=customer_db,inventory_db
+~~~
+
+自定义数据库文件放在 AEGIS_DATA_DIR/minidev/MINIDEV/dev_databases/<db_id>/<db_id>.sqlite，并且不能出现在官方 dev_tables.json 的 BIRD 数据库清单中。配置为空时所有数据库均只读。
 
 **调用路径边界：**直接调用 FastMCP 的 execute_readonly_sql 工具不会经过 LangGraph AST Checker，因此不会自动获得 AST 白名单、Schema 预检或 LIMIT 注入；但仍会经过只读连接、SQLite Authorizer、超时和行数上限。若未来要求两种入口具有完全一致的 SQL 策略，应将共享的 SQL 预检下沉到执行入口，同时保留 eval_mode 的显式语义。
 
-示例：SELECT COUNT(*) FROM schools 可以通过；DELETE FROM schools 即使绕过 AST 检查到达执行层，也会被 SQLite Authorizer 拒绝。
+示例：SELECT COUNT(*) FROM schools 通过只读通道执行；DELETE FROM schools 直接调用 MCP 的 execute_readonly_sql() 会被 Authorizer 拒绝，而在白名单自定义库中通过 HITL 审批的 DELETE 才能进入受限写入通道。
 
 ### 4.2 HITL 的真实范围
 
 当前 guard_exec.py 已有 LangGraph interrupt() 节点，edges.py 根据批准状态决定继续还是结束。这是**图内暂停/恢复原语**，不是完整的用户审批产品：
 
-- 没有 HTTP API 把中断事件交给浏览器。
-- 没有审批查询与 resume 路由。
-- 没有前端审批界面。
-- SQLite Authorizer 的硬性拒绝不能被人工批准覆盖；写操作不应被设计成“批准后放行”。
+- SELECT 不需要审批，Guard 通过后直接走只读执行通道。
+- 白名单中的非 BIRD 数据库可对 INSERT / UPDATE / DELETE 与普通表 CREATE / DROP / ALTER 发起审批；拒绝后直接结束。
+- 审批事件包含 approval_id、db_id、SQL 和操作类型；resume 必须回传 approval_id。批准后回到 Guard，重新校验 SQL，并确认审批记录仍绑定相同 SQL 与数据库。
+- BIRD 数据库始终只读；ATTACH / DETACH / PRAGMA / load_extension 等操作不能通过审批放行。
+- 没有 HTTP API 把中断事件交给浏览器，也没有审批查询、resume 路由或前端审批界面。
 
-未来若实现审批 API，审批对象必须绑定具体任务、数据库和 SQL，并且恢复后仍需经过 Guard 与 SQLite Authorizer。
+未来若实现审批 API，审批对象还必须绑定具体 task/thread，并在服务端恢复图时保留当前 SQL 与数据库的绑定校验。
 
 ## 5. 运行与依赖
 

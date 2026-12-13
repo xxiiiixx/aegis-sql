@@ -48,9 +48,15 @@ class AgentState(TypedDict, total=False):
     candidate_sqls: Annotated[list[SQLCandidate], operator.add]
     selected_sql: str
 
-    guardrail_passed: bool         #  表示 SQL 是否通过安全检查
-    high_risk_reason: str | None   # 记录 SQL 被判断为高风险的原因
-    hitl_approved: bool            # 人工审批结果（HITL 恢复后写入）
+    guardrail_passed: bool         # SQL 静态安全检查是否通过
+    high_risk_reason: str | None   # 安全拒绝或需要审批的原因
+    approval_required: bool        # 当前 SQL 是否必须经过人工审批
+    sql_operation: str             # SELECT / INSERT / UPDATE / DELETE / 表 DDL
+    hitl_approved: bool            # 人工审批结果（仅在带 approval_id 的 HITL 恢复后写入）
+    pending_approval_sql: str      # 发起审批时冻结的 SQL
+    pending_approval_db_id: str    # 发起审批时冻结的数据库
+    approved_sql: str              # 审批通过后绑定的 SQL 原文
+    approved_db_id: str            # 审批通过后绑定的数据库
     exec_result: dict[str, Any]
     exec_error: str | None
     retry_count: int
@@ -90,7 +96,13 @@ def new_state(db_id: str, user_query: str, evidence: str = "") -> AgentState:
         selected_sql="",
         guardrail_passed=False,
         high_risk_reason=None,
+        approval_required=False,
+        sql_operation="",
         hitl_approved=False,
+        pending_approval_sql="",
+        pending_approval_db_id="",
+        approved_sql="",
+        approved_db_id="",
         exec_result={},
         exec_error=None,
         retry_count=0,

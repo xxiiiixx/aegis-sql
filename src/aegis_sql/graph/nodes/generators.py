@@ -22,8 +22,12 @@ from aegis_sql.mcp_server.sqlite_server import execute_readonly_sql
 from aegis_sql.sql_results import normalize_rows, normalize_value
 
 SYSTEM_PROMPT = (
-    "你是严谨的数据分析师，只能使用给定表结构里的表和列写 SQLite 查询。\n"
-    "要求：只输出一条 SQL，不要解释，不要 markdown 代码块以外的文字；"
+    "你是严谨的 SQLite SQL 助手，必须按用户明确意图生成一条 SQL。引用现有数据时只能使用给定 schema "
+    "中的表和列；用户明确要求创建表时可以定义新表结构。\n"
+    "普通数据查询使用 SELECT；只有用户明确要求修改数据或表结构时，才可生成 INSERT / UPDATE / DELETE "
+    "或 CREATE TABLE / DROP TABLE / ALTER TABLE。写操作会暂停等待人工审批，不能为了回答分析问题擅自写入。"
+    "严禁生成 ATTACH / DETACH / PRAGMA / load_extension 或多条 SQL。"
+    "只输出一条 SQL，不要解释，不要 markdown 代码块以外的文字；"
     "列名里有空格或括号时必须用双引号包裹；不要编造列名。"
 )
 
@@ -139,12 +143,15 @@ def make_selector(
                 candidate.get("sql", ""),
                 schema=state.get("schema_catalog") or None,
                 limit=sql_limit,
+                allow_writes=True,
             )
             checked.append(
                 {
                     **candidate,
                     "valid": result.ok,
                     "error": None if result.ok else result.reason,
+                    "requires_approval": result.requires_approval,
+                    "operation": result.operation,
                     "sql": result.safe_sql if result.ok else candidate.get("sql", ""),
                 }
             )
@@ -162,6 +169,8 @@ def make_selector(
             "candidate_sqls": [],  # 不覆盖已有列表（reducer 是 add），仅占位
             "selected_sql": chosen["sql"] if chosen else "",
             "guardrail_passed": bool(valid),
+            "approval_required": bool(chosen and chosen.get("requires_approval")),
+            "sql_operation": (chosen or {}).get("operation", ""),
             "high_risk_reason": None if valid else (chosen or {}).get("error"),
         }
 
@@ -171,6 +180,16 @@ def make_selector(
 def _preview(db_id: str, sql: str, max_rows: int = 200) -> dict[str, Any]:
     """预执行候选 SQL，保留完整性元数据供 Selector 判断是否可比较。"""
     try:
+        checked = check_sql(sql, limit=None, allow_writes=True)
+        if checked.requires_approval:
+            return {
+                "ok": False,
+                "rows": None,
+                "columns": None,
+                "row_count": None,
+                "truncated": None,
+                "error": "写操作等待人工审批，Selector 不执行写操作预览",
+            }
         result = execute_readonly_sql(db_id, sql, timeout_sec=5.0, max_rows=max_rows)
     except Exception as exc:  # noqa: BLE001 - 预览失败应交给 Judge，而不是中断 Selector
         return {

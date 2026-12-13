@@ -43,18 +43,30 @@ def test_fanout_creates_one_send_per_strategy():
     assert all(s.arg["db_id"] == "california_schools" for s in sends)
 
 
-async def test_selector_prefers_valid_and_marks_risk():
-    """Selector 应过滤写操作：有合法候选时选它，全非法时标记高危。"""
+async def test_selector_accepts_write_candidates_but_marks_them_for_approval():
+    """Selector 可以选择用户明确要求的写 SQL，但必须标记审批且不做预执行。"""
     selector = make_selector(limit=100)
     good = await selector(
         {"candidate_sqls": [{"strategy": "a", "sql": "SELECT COUNT(*) FROM schools"}]}
     )
     assert good["guardrail_passed"] is True
+    assert good["approval_required"] is False
     assert "LIMIT 100" in good["selected_sql"].upper()
 
-    bad = await selector({"candidate_sqls": [{"strategy": "a", "sql": "DELETE FROM schools"}]})
-    assert bad["guardrail_passed"] is False
-    assert bad["high_risk_reason"]
+    write = await selector(
+        {"candidate_sqls": [{"strategy": "a", "sql": "DELETE FROM schools"}]}
+    )
+    assert write["guardrail_passed"] is True
+    assert write["approval_required"] is True
+    assert write["sql_operation"] == "DELETE"
+    assert write["high_risk_reason"] is None
+
+    blocked = await selector(
+        {"candidate_sqls": [{"strategy": "a", "sql": "ATTACH DATABASE ':memory:' AS extra"}]}
+    )
+    assert blocked["guardrail_passed"] is False
+    assert blocked["approval_required"] is False
+    assert blocked["high_risk_reason"]
 
 
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
@@ -319,6 +331,17 @@ async def _select_with_previews(monkeypatch, sql_a, sql_b, preview_a, preview_b)
         }
     )
     return out, llm
+
+
+def test_preview_never_executes_write_candidates(monkeypatch):
+    """Selector 的候选预览只读；写 SQL 只展示给 Judge，不会被执行。"""
+    monkeypatch.setattr(
+        "aegis_sql.graph.nodes.generators.execute_readonly_sql",
+        lambda *args, **kwargs: pytest.fail("write preview must not reach SQLite"),
+    )
+    preview = _preview("custom_db", "DELETE FROM schools")
+    assert preview["ok"] is False
+    assert "不执行写操作预览" in preview["error"]
 
 
 def test_preview_preserves_truncation_and_execution_error(monkeypatch):
