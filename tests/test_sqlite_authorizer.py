@@ -147,6 +147,27 @@ def test_approved_write_channel_still_denies_unsafe_or_unsupported_sql(
     assert result["ok"] is False
 
 
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "ATTACH DATABASE ':memory:' AS extra",
+        "DETACH DATABASE main",
+        "PRAGMA query_only = OFF",
+        "CREATE TEMP TABLE temp_data (id INTEGER)",
+        "CREATE INDEX schools_idx ON schools (name)",
+        "CREATE VIRTUAL TABLE virtual_data USING fts5(value)",
+    ],
+)
+def test_approved_authorizer_denies_environment_and_unsupported_actions(
+    readonly_db, sql
+):
+    """审批写入 Authorizer 独立拒绝 ATTACH / PRAGMA / 临时对象与其他 DDL。"""
+    with sqlite3.connect(readonly_db) as conn:
+        conn.set_authorizer(sqlite_server._approved_write_authorizer)
+        with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
+            conn.execute(sql)
+
+
 def test_approved_authorizer_still_denies_load_extension(readonly_db):
     """可写 Authorizer 也不能通过 SQL 加载 SQLite 扩展。"""
     with sqlite3.connect(readonly_db) as conn:
