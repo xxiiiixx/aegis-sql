@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     步骤:
       ├─ 1. 平台库连接串（必填，缺失时启动即失败而不是运行到一半才报错）
       ├─ 2. 模型与 Embedding（可为空：为空则跳过向量索引）
-      └─ 3. 运行时参数：数据目录、LIMIT 上限、自愈次数
+      └─ 3. 运行时参数：数据目录、LIMIT 上限、写入数据库白名单、自愈次数
     """
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
