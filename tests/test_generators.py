@@ -83,7 +83,7 @@ def test_worker_prompt_keeps_table_scope_for_value_hints():
     """Worker Prompt 必须保留 table.column，避免同名列的真实值混淆。"""
     state = {
         "db_id": "sample",
-        "linked_schema": "TABLE students(name TEXT)\\nTABLE teachers(name TEXT)",
+        "linked_schema": "TABLE students(name TEXT)\nTABLE teachers(name TEXT)",
         "value_hints": {
             "students.name": ["Alice"],
             "teachers.name": ["Taylor"],
