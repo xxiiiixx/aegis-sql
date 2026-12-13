@@ -97,3 +97,60 @@ def test_alias_shadowing_across_scopes_not_rejected():
         "SELECT f.n FROM own o LEFT JOIN cards f ON f.CDSCode = o.id"
     )
     assert check_sql(sql, schema=SCHEMA).ok is True
+
+
+def test_unknown_table_rejected():
+    """完整 catalog 不包含的真实表名必须被拒绝。"""
+    result = check_sql("SELECT x.id FROM imaginary_table x", schema=SCHEMA)
+    assert result.ok is False
+    assert "未知表" in result.reason
+
+
+def test_join_aliases_and_columns_are_scope_aware():
+    """JOIN 的表别名应按各自来源解析，不受其他作用域别名影响。"""
+    sql = (
+        "SELECT s.School, f.\"Enrollment (Ages 5-17)\" "
+        "FROM schools AS s JOIN frpm AS f ON f.CDSCode = s.CDSCode"
+    )
+    assert check_sql(sql, schema=SCHEMA).ok is True
+
+
+def test_cte_and_derived_table_output_aliases_are_valid():
+    """CTE 与派生表投影列是合法来源列，不应被误判为数据库幻觉列。"""
+    sql = (
+        "WITH school_counts AS ("
+        " SELECT s.CDSCode AS school_id, COUNT(f.CDSCode) AS n "
+        " FROM schools AS s LEFT JOIN frpm AS f ON f.CDSCode = s.CDSCode "
+        " GROUP BY s.CDSCode"
+        ") "
+        "SELECT q.school_id, q.n FROM ("
+        " SELECT school_id, n FROM school_counts"
+        ") AS q WHERE q.n > 0"
+    )
+    assert check_sql(sql, schema=SCHEMA).ok is True
+
+
+def test_unknown_column_inside_cte_rejected():
+    """嵌套 CTE 内部的真实表幻觉列也必须被检查。"""
+    sql = "WITH c AS (SELECT s.not_a_column AS x FROM schools s) SELECT c.x FROM c"
+    result = check_sql(sql, schema=SCHEMA)
+    assert result.ok is False
+    assert "未知列" in result.reason
+
+
+def test_correlated_subquery_with_join_aliases_is_valid():
+    """相关子查询可引用父查询别名，不能因跨作用域引用而误杀。"""
+    sql = (
+        "SELECT s.CDSCode FROM schools s "
+        "WHERE EXISTS (SELECT 1 FROM frpm f WHERE f.CDSCode = s.CDSCode)"
+    )
+    assert check_sql(sql, schema=SCHEMA).ok is True
+
+
+def test_cte_can_shadow_a_physical_table_name():
+    """CTE 名称只在其作用域遮蔽同名物理表，不应混淆来源。"""
+    sql = (
+        "WITH schools AS (SELECT CDSCode FROM frpm) "
+        "SELECT c.CDSCode FROM schools AS c"
+    )
+    assert check_sql(sql, schema=SCHEMA).ok is True
