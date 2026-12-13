@@ -12,13 +12,11 @@ from aegis_sql.rag.indexer import (
     load_docs,
 )
 
-pytestmark = pytest.mark.skipif(
-    not (data_root() / "dev_tables.json").exists(), reason="BIRD 数据未下载"
-)
-
+DATA_OK = (data_root() / "dev_tables.json").exists()
 DB = "california_schools"
 
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 def test_build_index_produces_docs_and_cache():
     """构建后应有表文档、缓存文件与统计。"""
     stats = build_index(DB, force=True)
@@ -32,6 +30,7 @@ def test_build_index_produces_docs_and_cache():
     assert any("CDSCode" in d.text for d in docs)
 
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 def test_bm25_search_ranks_relevant_tables():
     """SAT 相关提问应把 satscores 排进前三。"""
     build_index(DB)
@@ -39,6 +38,7 @@ def test_bm25_search_ranks_relevant_tables():
     assert "satscores" in ranked
 
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 def test_fts_search_finds_real_values():
     """FTS5 应能查到库里真实存在的值，而不是编造的。"""
     build_index(DB)
@@ -47,6 +47,7 @@ def test_fts_search_finds_real_values():
     assert any("Los Angeles" in h["value"] for h in hits)
 
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 def test_cache_is_reused_without_force():
     """二次构建应命中缓存：不重建 FTS 文件，返回同样统计。"""
     first = build_index(DB, force=True)
