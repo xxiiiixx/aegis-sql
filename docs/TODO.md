@@ -23,9 +23,9 @@
 - [x] **Selector 候选等价判断不完整**：_preview() 保留列结构、返回行数、截断标记与执行错误；仅当两份完整结果的列结构、行数和数据一致，且排序语义一致时才跳过 LLM Judge。无 ORDER BY 按多重集合比较，有 ORDER BY 保留顺序；截断、失败或元数据未知时交给 Judge。
 - [x] **空结果被当作执行失败**：route_after_execute() 仅根据 exec_error / ok 判断执行是否成功；ok=True 的零行结果进入 Insight，并在摘要 Prompt 中明确标记为“没有匹配记录”，不触发 Reflection。
 - [x] **Schema 校验接入调用链**：Schema linker 将完整表列 Catalog 写入 AgentState；Selector 与 Guard 均传入 check_sql()。SQLGlot Scope Resolver 处理物理表、JOIN 别名、CTE、派生表和相关子查询，回归测试覆盖作用域与幻觉列。
-- [ ] **评测结果截断处理**：eval_runner.py 对预测结果计算 EX 时需检查 truncated；被截断的结果不能直接当作完整结果集参与准确率比较。
+- [x] **评测结果截断处理**：Strict EX 拒绝截断结果；Complete EX 排除截断或完整性未知的样本，并报告完整样本数与截断率（PR #15）。
 - [x] **Value Hints 跨表混淆**：retriever.py 按 table.column 聚合真实值，并同步更新 Schema 渲染、Worker Prompt 与跨表同名列回归测试。
-- [ ] **RAG Indexer 的 db_id 校验**：mcp_server 有 db_id 正则白名单，但 rag/indexer.py 的路径拼接入口应复用同一校验，避免未来外部输入造成路径越界。
+- [x] **RAG Indexer 的 db_id 校验**：build_index、load_docs、fts_search 在缓存路径访问或空查询提前返回前复用 dataset.validate_db_id()；非法 ID 不会进入索引缓存路径。
 
 ## P1：测试与安全闭环
 
