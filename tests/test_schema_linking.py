@@ -1,17 +1,40 @@
 """Schema & Value RAG 子图的测试：渲染格式、子图执行、主图接入。"""
 
 import socket
+from pathlib import Path
 
 import pytest
 
 from aegis_sql.graph.builder import build_graph
 from aegis_sql.graph.state import new_state
-from aegis_sql.graph.subgraphs.schema_linking import build_schema_subgraph, render_linked_schema
-
-pytestmark = pytest.mark.skipif(
-    not __import__("pathlib").Path("data/bird_mini_dev/minidev/MINIDEV/dev_tables.json").exists(),
-    reason="BIRD 数据未下载",
+from aegis_sql.graph.subgraphs.schema_linking import (
+    build_schema_subgraph,
+    make_schema_link_node,
+    render_linked_schema,
 )
+
+DATA_OK = Path("data/bird_mini_dev/minidev/MINIDEV/dev_tables.json").exists()
+
+
+async def test_full_schema_mode_does_not_build_rag_subgraph(monkeypatch):
+    """G0 全库模式不应额外构造一个不会使用的 RAG 子图。"""
+
+    def unexpected_build(**kwargs):
+        raise AssertionError("RAG 子图不应在 use_rag=False 时构造")
+
+    monkeypatch.setattr(
+        "aegis_sql.graph.subgraphs.schema_linking.build_schema_subgraph",
+        unexpected_build,
+    )
+    monkeypatch.setattr(
+        "aegis_sql.graph.subgraphs.schema_linking.full_schema_text",
+        lambda db_id: f"schema for {db_id}",
+    )
+    node = make_schema_link_node(use_rag=False)
+    assert await node({"db_id": "sample_db"}) == {
+        "linked_schema": "schema for sample_db",
+        "value_hints": {},
+    }
 
 
 def _pg_up() -> bool:
@@ -42,6 +65,7 @@ def test_render_contains_table_fk_and_hints():
     assert "Los Angeles" in text
 
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 async def test_subgraph_links_schema_offline():
     """无 store 时子图应退化为 BM25，仍能产出 linked_schema 与 debug。"""
     subgraph = build_schema_subgraph(store=None)
@@ -53,6 +77,7 @@ async def test_subgraph_links_schema_offline():
     assert out["debug"]["bm25"]
 
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 async def test_main_graph_populates_linked_schema():
     """主图跑完应把 linked_schema / value_hints 写回 AgentState。"""
     graph = build_graph()
@@ -63,6 +88,7 @@ async def test_main_graph_populates_linked_schema():
     assert isinstance(result["value_hints"], dict)
 
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 @pytest.mark.skipif(not _pg_up(), reason="本地 PostgreSQL 未启动")
 async def test_subgraph_uses_vector_when_store_present():
     """有 store 时子图 debug 里应同时出现 bm25 与 vector 两路。"""

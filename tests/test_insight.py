@@ -1,5 +1,7 @@
 """3.5 洞察节点与 ECharts 配置的测试。"""
 
+from pathlib import Path
+
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
@@ -8,8 +10,7 @@ from aegis_sql.graph.builder import build_graph
 from aegis_sql.graph.nodes.insight import build_echarts_option, make_insight_node
 from aegis_sql.graph.state import new_state
 
-DATA_OK = __import__("pathlib").Path("data/bird_mini_dev/minidev/MINIDEV/dev_tables.json").exists()
-pytestmark = pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
+DATA_OK = Path("data/bird_mini_dev/minidev/MINIDEV/dev_tables.json").exists()
 
 
 def test_echarts_bar_for_two_columns():
@@ -42,6 +43,7 @@ async def test_insight_node_writes_summary_and_chart():
     assert out["echarts_option"] is not None
 
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 async def test_full_graph_ends_with_insight():
     """整图跑完后应带上 insight_summary（三处模型调用：两个 Worker + 一次总结）。"""
     llm = GenericFakeChatModel(

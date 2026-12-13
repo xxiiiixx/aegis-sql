@@ -1,5 +1,7 @@
 """3.4 护栏 / 执行 / 自愈 / 路由的测试。"""
 
+from pathlib import Path
+
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
@@ -11,8 +13,7 @@ from aegis_sql.graph.nodes.guard_exec import execute_node, guard_node
 from aegis_sql.graph.nodes.reflection import make_reflection_node
 from aegis_sql.graph.state import new_state
 
-DATA_OK = __import__("pathlib").Path("data/bird_mini_dev/minidev/MINIDEV/dev_tables.json").exists()
-pytestmark = pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
+DATA_OK = Path("data/bird_mini_dev/minidev/MINIDEV/dev_tables.json").exists()
 
 
 def test_guard_injects_limit_and_allows_select():
@@ -29,6 +30,7 @@ def test_guard_blocks_write_and_marks_high_risk():
     assert out["high_risk_reason"]
 
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 def test_execute_runs_real_query_and_reports_error():
     """执行节点应真的打到只读库；错误列名要变成 exec_error。"""
     ok = execute_node({"db_id": "california_schools", "selected_sql": "SELECT COUNT(*) FROM schools"})
@@ -70,6 +72,7 @@ async def test_reflection_rewrites_and_increments_retry():
     assert out["retry_count"] == 1
 
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 async def test_full_graph_self_heals_with_fake_llm():
     """端到端：两个 Worker 都给出错误列 → 执行失败 → 反思修正 → 再执行成功。"""
     llm = GenericFakeChatModel(
@@ -90,6 +93,7 @@ async def test_full_graph_self_heals_with_fake_llm():
     assert result["exec_error"] is None
     assert result["exec_result"]["row_count"] >= 1
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 async def test_hitl_interrupt_and_reject_flow():
     """高危 SQL 应挂起等待审批；拒绝后流程终止且不执行。"""
     from langgraph.checkpoint.memory import MemorySaver

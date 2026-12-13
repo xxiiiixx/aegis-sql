@@ -1,5 +1,8 @@
 """3.3 多路 SQL 生成与优选的测试（全部用假模型，零 API 消耗）。"""
 
+from pathlib import Path
+
+import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
@@ -13,10 +16,7 @@ from aegis_sql.graph.nodes.generators import (
 )
 from aegis_sql.graph.state import new_state
 
-pytestmark = __import__("pytest").mark.skipif(
-    not __import__("pathlib").Path("data/bird_mini_dev/minidev/MINIDEV/dev_tables.json").exists(),
-    reason="BIRD 数据未下载",
-)
+DATA_OK = Path("data/bird_mini_dev/minidev/MINIDEV/dev_tables.json").exists()
 
 
 def test_extract_sql_handles_fences_and_plain_text():
@@ -55,6 +55,7 @@ async def test_selector_prefers_valid_and_marks_risk():
     assert bad["high_risk_reason"]
 
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 async def test_graph_with_fake_llm_produces_candidates_and_selection():
     """接上假模型后，主图应跑出两条候选并选出合法 SQL。"""
     llm = GenericFakeChatModel(
@@ -103,6 +104,7 @@ class _CountingLLM:
         return AIMessage(content=self.content)
 
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 async def test_selector_skips_judge_when_results_identical():
     """两候选结果一致时不调裁判（省钱），直接取第一条。"""
     llm = _CountingLLM('{"choice": "B"}')
@@ -121,6 +123,7 @@ async def test_selector_skips_judge_when_results_identical():
     assert out["selected_sql"]
 
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 async def test_selector_uses_judge_when_results_differ():
     """结果不同时应调裁判，并按裁判的 choice 选择。"""
     llm = _CountingLLM('{"choice": "B", "reason": "更贴近问题"}')
@@ -139,6 +142,7 @@ async def test_selector_uses_judge_when_results_differ():
     assert "satscores" in out["selected_sql"]
 
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 async def test_selector_falls_back_when_judge_output_invalid():
     """裁判输出不是合法 JSON 时，退回第一条合法候选，不抛错。"""
     llm = _CountingLLM("我觉得 B 更好")  # 不是 JSON

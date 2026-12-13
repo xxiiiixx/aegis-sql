@@ -10,6 +10,7 @@ import pytest
 
 from aegis_sql.memory import open_memory
 from aegis_sql.rag.fusion import rrf_fuse
+from aegis_sql.rag.indexer import data_root
 from aegis_sql.rag.vector import build_vector_index, hashing_embed, vector_search
 
 
@@ -21,8 +22,7 @@ def _pg_up() -> bool:
         return False
 
 
-pytestmark = pytest.mark.skipif(not _pg_up(), reason="本地 PostgreSQL 未启动")
-
+DATA_OK = (data_root() / "dev_tables.json").exists()
 DB = "california_schools"
 
 
@@ -36,6 +36,8 @@ def test_hashing_embed_is_deterministic_and_normalized():
     assert abs(math.sqrt(sum(x * x for x in a)) - 1.0) < 1e-6
 
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
+@pytest.mark.skipif(not _pg_up(), reason="本地 PostgreSQL 未启动")
 async def test_build_vector_index_and_search():
     """表文档写入 pgvector 后，语义检索应能召回对应表。"""
     async with open_memory(embed=hashing_embed()) as mem:
@@ -49,6 +51,8 @@ async def test_build_vector_index_and_search():
         assert scores == sorted(scores, reverse=True)
 
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
+@pytest.mark.skipif(not _pg_up(), reason="本地 PostgreSQL 未启动")
 async def test_vector_search_isolated_by_namespace():
     """不同库写在不同命名空间，互不串库。"""
     async with open_memory(embed=hashing_embed()) as mem:
