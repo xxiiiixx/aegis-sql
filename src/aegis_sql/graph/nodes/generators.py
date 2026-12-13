@@ -112,7 +112,7 @@ def fanout_sql_workers(state: AgentState, strategies: list[str] | None = None) -
 
 def make_selector(limit: int | None = None, llm: BaseChatModel | None = None):
     """构造 Selector 节点：护栏过滤 → 结果比较 → 分歧时请 LLM 裁判。"""
-    sql_limit = limit or get_settings().sql_hard_limit
+    sql_limit = get_settings().sql_hard_limit if limit is None else limit
 
     async def selector(state: AgentState) -> dict:
         candidates = list(state.get("candidate_sqls") or [])
