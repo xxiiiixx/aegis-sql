@@ -172,8 +172,9 @@ async def one_question(graph, row: dict, sem: asyncio.Semaphore) -> dict:
         "db_id": row["db_id"],
         "difficulty": row.get("difficulty"),
         "pred_sql": out.get("selected_sql", ""),
-        # 保留 ex 字段，兼容现有报告消费者；它现在明确表示 Strict EX。
+        # 保留 ex 字段，兼容现有报告消费者；strict_ex 是明确命名的新字段。
         "ex": scores["strict_ex"],
+        "strict_ex": scores["strict_ex"],
         "complete_ex": scores["complete_ex"],
         "pred_truncated": pred_result.get("truncated"),
         "first_pass_ok": bool(pred_result.get("ok")) and (out.get("retry_count") or 0) == 0,
