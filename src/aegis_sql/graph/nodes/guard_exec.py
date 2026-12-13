@@ -41,6 +41,8 @@ def make_guard_node(limit: int | None = 100):
                 "approval_required": False,
                 "selected_sql": safe_sql,
                 "sql_operation": result.operation,
+                "pending_approval_sql": "",
+                "pending_approval_db_id": "",
                 "high_risk_reason": result.reason if result.is_high_risk else None,
                 "exec_error": result.reason,
             }
@@ -51,6 +53,8 @@ def make_guard_node(limit: int | None = 100):
                 "approval_required": False,
                 "selected_sql": safe_sql,
                 "sql_operation": result.operation,
+                "pending_approval_sql": "",
+                "pending_approval_db_id": "",
                 "high_risk_reason": None,
                 "exec_error": None,
             }
@@ -62,6 +66,8 @@ def make_guard_node(limit: int | None = 100):
                 "approval_required": False,
                 "selected_sql": safe_sql,
                 "sql_operation": result.operation,
+                "pending_approval_sql": "",
+                "pending_approval_db_id": "",
                 "high_risk_reason": reason,
                 "exec_error": reason,
             }
@@ -76,6 +82,8 @@ def make_guard_node(limit: int | None = 100):
             "approval_required": not approved,
             "selected_sql": safe_sql,
             "sql_operation": result.operation,
+            "pending_approval_sql": safe_sql,
+            "pending_approval_db_id": db_id,
             "high_risk_reason": None if approved else f"{result.operation} 等待人工审批",
             "exec_error": None,
         }
@@ -124,24 +132,32 @@ execute_node = make_execute_node(get_settings().sql_hard_limit)
 
 def hitl_node(state: AgentState) -> dict:
     """暂停图并审批具体 SQL；审批结果同时绑定 SQL 与数据库。"""
+    pending_sql = state.get("pending_approval_sql") or ""
+    pending_db_id = state.get("pending_approval_db_id") or ""
     decision: Any = interrupt(
         {
             "type": "approve_sql",
-            "db_id": state.get("db_id"),
-            "sql": state.get("selected_sql"),
+            "db_id": pending_db_id,
+            "sql": pending_sql,
             "operation": state.get("sql_operation"),
             "reason": state.get("high_risk_reason"),
         }
     )
-    approved = (
+    explicitly_approved = (
         decision.get("approved") is True
         if isinstance(decision, dict)
         else decision is True
     )
+    # 如果挂起期间 SQL 或 db_id 被修改，旧审批不能授权新的执行对象。
+    target_unchanged = (
+        pending_sql == state.get("selected_sql")
+        and pending_db_id == state.get("db_id")
+    )
+    approved = explicitly_approved and target_unchanged
     return {
         "hitl_approved": approved,
-        "approved_sql": state.get("selected_sql") if approved else "",
-        "approved_db_id": state.get("db_id") if approved else "",
+        "approved_sql": pending_sql if approved else "",
+        "approved_db_id": pending_db_id if approved else "",
     }
 
 
