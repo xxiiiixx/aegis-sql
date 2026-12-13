@@ -12,7 +12,11 @@ from langgraph.types import interrupt
 from aegis_sql.config import get_settings
 from aegis_sql.graph.state import AgentState
 from aegis_sql.guardrails.ast_checker import check_sql
-from aegis_sql.mcp_server.sqlite_server import execute_readonly_sql
+from aegis_sql.mcp_server.sqlite_server import (
+    execute_approved_sql,
+    execute_readonly_sql,
+    is_write_enabled_database,
+)
 
 
 def make_guard_node(limit: int | None = 100):
@@ -23,27 +27,89 @@ def make_guard_node(limit: int | None = 100):
 
     def guard(state: AgentState) -> dict:
         sql = state.get("selected_sql") or ""
-        result = check_sql(sql, schema=state.get("schema_catalog") or None, limit=limit)
+        db_id = state.get("db_id") or ""
+        result = check_sql(
+            sql,
+            schema=state.get("schema_catalog") or None,
+            limit=limit,
+            allow_writes=True,
+        )
+        safe_sql = result.safe_sql or sql
+        if not result.ok:
+            return {
+                "guardrail_passed": False,
+                "approval_required": False,
+                "selected_sql": safe_sql,
+                "sql_operation": result.operation,
+                "high_risk_reason": result.reason if result.is_high_risk else None,
+                "exec_error": result.reason,
+            }
+
+        if not result.requires_approval:
+            return {
+                "guardrail_passed": True,
+                "approval_required": False,
+                "selected_sql": safe_sql,
+                "sql_operation": result.operation,
+                "high_risk_reason": None,
+                "exec_error": None,
+            }
+
+        if not is_write_enabled_database(db_id):
+            reason = f"数据库 {db_id} 未启用写入权限；BIRD 数据库始终只读"
+            return {
+                "guardrail_passed": False,
+                "approval_required": False,
+                "selected_sql": safe_sql,
+                "sql_operation": result.operation,
+                "high_risk_reason": reason,
+                "exec_error": reason,
+            }
+
+        approved = (
+            state.get("hitl_approved") is True
+            and state.get("approved_sql") == safe_sql
+            and state.get("approved_db_id") == db_id
+        )
         return {
-            "guardrail_passed": result.ok,
-            "selected_sql": result.safe_sql or sql,
-            "high_risk_reason": None if result.ok else (result.reason if result.is_high_risk else None),
-            "exec_error": None if result.ok else result.reason,
+            "guardrail_passed": True,
+            "approval_required": not approved,
+            "selected_sql": safe_sql,
+            "sql_operation": result.operation,
+            "high_risk_reason": None if approved else f"{result.operation} 等待人工审批",
+            "exec_error": None,
         }
 
     return guard
 
 
 def make_execute_node(max_rows: int = 100, timeout_sec: float = 5.0):
-    """构造执行节点：只读执行 + 超时强杀。
+    """构造执行节点：SELECT 只读执行；审批写操作走独立事务通道。
     输入: max_rows（返回行上限；评测时放宽）, timeout_sec
     输出: 节点函数 -> {"exec_result", "exec_error"}
     """
 
     def execute(state: AgentState) -> dict:
-        result = execute_readonly_sql(
-            state["db_id"], state["selected_sql"], timeout_sec=timeout_sec, max_rows=max_rows
-        )
+        db_id = state["db_id"]
+        sql = state["selected_sql"]
+        operation = state.get("sql_operation") or ""
+        if operation in {"INSERT", "UPDATE", "DELETE", "CREATE TABLE", "DROP TABLE", "ALTER TABLE"}:
+            approved = (
+                state.get("hitl_approved") is True
+                and state.get("approved_sql") == sql
+                and state.get("approved_db_id") == db_id
+            )
+            result = execute_approved_sql(
+                db_id,
+                sql,
+                approved=approved,
+                timeout_sec=timeout_sec,
+                max_rows=max_rows,
+            )
+        else:
+            result = execute_readonly_sql(
+                db_id, sql, timeout_sec=timeout_sec, max_rows=max_rows
+            )
         if result.get("ok"):
             return {"exec_result": result, "exec_error": None}
         return {"exec_result": result, "exec_error": result.get("error", "执行失败")}
@@ -57,16 +123,26 @@ execute_node = make_execute_node(get_settings().sql_hard_limit)
 
 
 def hitl_node(state: AgentState) -> dict:
-    """高危 SQL 的人工审批：挂起图，等待前端 resume。"""
+    """暂停图并审批具体 SQL；审批结果同时绑定 SQL 与数据库。"""
     decision: Any = interrupt(
         {
             "type": "approve_sql",
+            "db_id": state.get("db_id"),
             "sql": state.get("selected_sql"),
+            "operation": state.get("sql_operation"),
             "reason": state.get("high_risk_reason"),
         }
     )
-    approved = bool(decision.get("approved")) if isinstance(decision, dict) else bool(decision)
-    return {"hitl_approved": approved}
+    approved = (
+        decision.get("approved") is True
+        if isinstance(decision, dict)
+        else decision is True
+    )
+    return {
+        "hitl_approved": approved,
+        "approved_sql": state.get("selected_sql") if approved else "",
+        "approved_db_id": state.get("db_id") if approved else "",
+    }
 
 
 def fallback_node(state: AgentState) -> dict:
