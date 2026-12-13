@@ -3,6 +3,8 @@
 每个用例对应一条护栏规则，目的是：合法查询不误杀，危险 SQL 一定挡。
 """
 
+import pytest
+
 from aegis_sql.guardrails.ast_checker import check_sql
 
 # 假 schema：两张表，列名故意带空格与括号，模拟 BIRD 真实库的怪列名
