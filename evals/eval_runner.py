@@ -13,6 +13,8 @@ import json
 import pathlib
 import sys
 import time
+from typing import Any
+
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
 from langchain_core.callbacks import AsyncCallbackHandler
@@ -25,6 +27,8 @@ from aegis_sql.graph.state import new_state
 from aegis_sql.memory import open_memory
 from aegis_sql.rag.indexer import data_root
 from aegis_sql.sql_results import normalize_rows, normalize_value
+
+__all__ = ["normalize_rows", "normalize_value"]
 
 QUESTIONS = pathlib.Path("data/bird_mini_dev/mini_dev_sqlite_2026.jsonl")
 
