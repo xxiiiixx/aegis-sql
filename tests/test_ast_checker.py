@@ -147,6 +147,7 @@ def test_write_target_table_and_columns_are_checked():
         "DETACH DATABASE main",
         "PRAGMA query_only = OFF",
         "CREATE TEMP TABLE temporary_data (id INTEGER)",
+        "CREATE VIRTUAL TABLE virtual_data USING fts5(value)",
         "CREATE INDEX schools_idx ON schools (School)",
     ],
 )
