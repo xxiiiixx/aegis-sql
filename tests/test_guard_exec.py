@@ -63,13 +63,14 @@ def test_route_after_guard_respects_eval_mode():
 
 
 def test_route_after_execute_self_heal_and_fallback():
-    """失败且未超次数 → 反思；超了 → 兜底；成功 → 收尾。"""
+    """执行失败时反思或兜底；成功时收尾，空结果也属于成功。"""
     failed = {"exec_result": {"ok": False}, "exec_error": "boom", "retry_count": 0}
     assert route_after_execute(failed, max_retry=3) == "reflect"
     assert route_after_execute({**failed, "retry_count": 3}, max_retry=3) == "fallback"
 
     empty = {"exec_result": {"ok": True, "row_count": 0}, "retry_count": 0}
-    assert route_after_execute(empty, max_retry=3) == "reflect"
+    assert route_after_execute(empty, max_retry=3) == "success"
+    assert route_after_execute({**empty, "retry_count": 3}, max_retry=3) == "success"
 
     good = {"exec_result": {"ok": True, "row_count": 2}, "retry_count": 0}
     assert route_after_execute(good, max_retry=3) == "success"
