@@ -30,6 +30,18 @@ def test_guard_blocks_write_and_marks_high_risk():
     assert out["high_risk_reason"]
 
 
+def test_guard_uses_schema_catalog_to_reject_hallucinated_tables_and_columns():
+    """最终执行前的 Guard 必须再次使用完整 catalog 校验 SQL。"""
+    out = guard_node(
+        {
+            "selected_sql": "SELECT s.not_real FROM schools AS s",
+            "schema_catalog": {"schools": ["CDSCode", "School"]},
+        }
+    )
+    assert out["guardrail_passed"] is False
+    assert "未知列" in out["exec_error"]
+
+
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 def test_execute_runs_real_query_and_reports_error():
     """执行节点应真的打到只读库；错误列名要变成 exec_error。"""
