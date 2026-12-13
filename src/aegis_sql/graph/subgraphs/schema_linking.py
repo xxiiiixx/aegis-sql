@@ -1,6 +1,6 @@
 """Schema & Value RAG 子图：问题 → 候选表 → 表结构文本。
 
-子图有自己的 SchemaState，只把 linked_schema / value_hints 交回主图，避免中间噪声进 checkpoint。
+子图有自己的 SchemaState，只把 linked_schema / schema_catalog / value_hints 交回主图，避免中间检索噪声进 checkpoint。
 """
 
 from __future__ import annotations
