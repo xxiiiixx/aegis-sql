@@ -33,6 +33,13 @@ def test_limit_injected_when_missing():
     assert result.safe_sql.upper().endswith("LIMIT 100")
 
 
+def test_limit_none_disables_injection():
+    """评测模式传入 None 时，不应自动添加 LIMIT。"""
+    result = check_sql("SELECT School FROM schools", limit=None)
+    assert result.ok is True
+    assert "LIMIT" not in result.safe_sql.upper()
+
+
 def test_existing_limit_preserved():
     """已有 LIMIT 5 不能被改成 100（否则会改坏原题语义）。"""
     result = check_sql("SELECT School FROM schools LIMIT 5")
@@ -61,6 +68,20 @@ def test_hallucinated_column_rejected():
     assert "未知列" in result.reason
 
 
+def test_unqualified_hallucinated_column_rejected():
+    """没有表前缀的幻觉列也应在 schema 能确定时被拦截。"""
+    result = check_sql("SELECT nonexistent FROM schools", schema=SCHEMA)
+    assert result.ok is False
+    assert "未知列" in result.reason
+
+
+def test_unknown_table_rejected():
+    """FROM/JOIN 引用不存在的表时应在执行前拒绝。"""
+    result = check_sql("SELECT School FROM unknown_table", schema=SCHEMA)
+    assert result.ok is False
+    assert "未知表" in result.reason
+
+
 def test_delete_marked_high_risk():
     """写操作必须拒绝并标记高危。"""
     result = check_sql("DELETE FROM schools")
@@ -81,9 +102,13 @@ def test_parse_error_reports_position():
     assert result.ok is False
     assert "语法错误" in result.reason
 
+
 def test_cte_output_columns_allowed():
     """CTE 产出的别名列（如 COUNT(*) AS n）在外层引用时必须放行，不能被当成幻觉列。"""
-    sql = "WITH c AS (SELECT CDSCode, COUNT(*) AS n FROM schools GROUP BY CDSCode) SELECT c.n FROM c"
+    sql = (
+        "WITH c AS (SELECT CDSCode, COUNT(*) AS n FROM schools GROUP BY CDSCode) "
+        "SELECT c.n FROM c"
+    )
     assert check_sql(sql, schema=SCHEMA).ok is True
 
 
