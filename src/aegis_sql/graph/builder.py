@@ -1,4 +1,4 @@
-"""主图编译工厂：3.1 阶段只有 init 节点，后续任务往里加节点。"""
+"""主图编译工厂：组装 Schema RAG、SQL 生成、安全执行与结果洞察流程。"""
 
 from __future__ import annotations
 
@@ -50,13 +50,13 @@ def build_graph(
     enable_selfheal: bool = True,
 ):
     """编译主图。
-    输入: checkpointer（断点存储，测试可用 MemorySaver）, store（长期记忆）, eval_mode（批跑模式）
+    输入: checkpointer（断点存储）, store（长期记忆）, llm（可选模型）, eval_mode（批跑模式）
     输出: 编译后的图
     步骤:
-      ├─ 1. 建 StateGraph(AgentState)
-      ├─ 2. 挂 init（规整问题）与 schema_link（3.2 子图：检索 + 取 DDL）
-      ├─ 3. 3.3 之后会在此后插入 sql_worker / guard / execute / insight
-      └─ 4. 用传入的 checkpointer/store 编译；eval_mode 预留给“关闭 interrupt”的阶段
+      ├─ 1. 建立 StateGraph 并挂载入口与 Schema RAG
+      ├─ 2. 有模型时加入并行 SQL 生成、Selector、护栏、HITL、执行与自愈
+      ├─ 3. 执行成功后生成洞察；失败且耗尽重试时走兜底
+      └─ 4. 用传入的 checkpointer/store 编译
     """
     graph = StateGraph(AgentState)
     graph.add_node("init", init_node)
@@ -107,5 +107,5 @@ def build_graph(
         # 未配置模型时图只做检索与喂表，便于离线测试
         graph.add_edge("schema_link", END)
 
-    # eval_mode 目前无中断节点可关，保留参数让 3.4 接入 HITL 时无需改调用方签名
+    # 批跑模式下高危 SQL 由路由直接终止，不进入 HITL interrupt。
     return graph.compile(checkpointer=checkpointer, store=store)
