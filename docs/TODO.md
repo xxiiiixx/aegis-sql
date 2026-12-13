@@ -19,7 +19,7 @@
 
 按顺序逐项处理，每项独立测试、独立 PR。
 
-- [ ] **Selector 的 eval_mode LIMIT 注入**：builder.py 关闭 Guard 的 LIMIT 注入，但 make_selector() 内部仍用默认 sql_hard_limit 调用 check_sql()。让 eval_mode 设置贯穿 Selector，确保 Gold SQL 对比不被改写。
+- [ ] **Selector 的 eval_mode LIMIT 注入**：builder.py 关闭 Guard 的 LIMIT 注入，但 make_selector() 内部仍用默认 sql_hard_limit 调用 check_sql()。让 eval_mode 设置贯穿 Selector，并修正 limit=None 被 limit or 默认值吞掉的问题，确保 Gold SQL 对比不被改写。
 - [ ] **Selector 候选等价判断不完整**：_preview() 只取最多 200 行，且 _rows_equal() 只比较行数据；应比较列结构、完整性、截断状态与结果行数。无法证明完整等价时，不要跳过 LLM Judge。
 - [ ] **空结果被当作执行失败**：route_after_execute() 把 row_count == 0 当失败；应以执行错误/ok 状态判断 SQL 是否执行成功，空结果应允许作为合法答案返回。
 - [ ] **Schema 校验没有接入调用链**：check_sql() 支持 schema 参数，但 Selector / Guard 调用时未传入真实 Schema Catalog。补齐 Schema 来源与传递，并为 CTE、别名和子查询建立回归测试。
