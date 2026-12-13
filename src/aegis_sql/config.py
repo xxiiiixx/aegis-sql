@@ -36,6 +36,7 @@ class Settings(BaseSettings):
 
     aegis_data_dir: str = "data/bird_mini_dev"
     sql_hard_limit: int = 100
+    sql_write_enabled_db_ids: str = ""  # comma-separated custom SQLite db IDs; BIRD IDs remain read-only
     max_retry: int = 3
 
     @property
