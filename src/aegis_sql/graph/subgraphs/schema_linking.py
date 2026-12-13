@@ -11,7 +11,7 @@ from langgraph.graph import END, START, StateGraph
 
 from aegis_sql.graph.state import SchemaState
 from aegis_sql.mcp_server.sqlite_server import get_database_schema
-from aegis_sql.rag.retriever import RetrievalResult, retrieve
+from aegis_sql.rag.retriever import retrieve
 
 
 def render_linked_schema(schema: dict[str, Any], value_hints: dict[str, list[str]]) -> str:
@@ -38,13 +38,6 @@ def render_linked_schema(schema: dict[str, Any], value_hints: dict[str, list[str
         for column, values in list(value_hints.items())[:3]:
             lines.append(f"  {column} in {values[:3]}")
     return "\n".join(lines)
-
-
-def _render_from_result(result: RetrievalResult) -> str:
-    """检索结果 → 表结构文本（按检索出的表取 DDL）。"""
-    tables = result.table_names()
-    schema = get_database_schema(result.db_id, tables=tables) if tables else {"tables": {}}
-    return render_linked_schema(schema, result.value_hints)
 
 
 def build_schema_subgraph(store: Any | None = None, top_k: int = 5):
@@ -91,14 +84,14 @@ def make_schema_link_node(store: Any | None = None, top_k: int = 5, use_rag: boo
     use_rag=False 时退化为“全库 DDL 直塞”（消融实验的 G0 基线）。
     """
 
-    subgraph = build_schema_subgraph(store=store, top_k=top_k)
-
     if not use_rag:
 
         async def schema_link_full(state: dict) -> dict:
             return {"linked_schema": full_schema_text(state["db_id"]), "value_hints": {}}
 
         return schema_link_full
+
+    subgraph = build_schema_subgraph(store=store, top_k=top_k)
 
     async def schema_link(state: dict) -> dict:
         out = await subgraph.ainvoke(
