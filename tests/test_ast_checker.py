@@ -33,6 +33,20 @@ def test_limit_injected_when_missing():
     assert result.safe_sql.upper().endswith("LIMIT 100")
 
 
+def test_negative_injected_limit_rejected():
+    """负 LIMIT 在 SQLite 中意味着不设上限，配置注入值不能为负数。"""
+    result = check_sql("SELECT School FROM schools", limit=-1)
+    assert result.ok is False
+    assert "LIMIT 上限" in result.reason
+
+
+def test_zero_injected_limit_is_preserved():
+    """LIMIT 0 表示零行，不等于无限制，应保持兼容。"""
+    result = check_sql("SELECT School FROM schools", limit=0)
+    assert result.ok is True
+    assert result.safe_sql.upper().endswith("LIMIT 0")
+
+
 def test_existing_limit_preserved():
     """已有 LIMIT 5 不能被改成 100（否则会改坏原题语义）。"""
     result = check_sql("SELECT School FROM schools LIMIT 5")

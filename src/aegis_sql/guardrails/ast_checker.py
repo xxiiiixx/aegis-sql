@@ -80,7 +80,11 @@ def check_sql(
             is_high_risk=isinstance(ast, HIGH_RISK_TYPES),
         )
 
-    # 3. LIMIT 注入：已有 LIMIT 保留原样；limit=None 表示评测模式，不注入
+    # 3. LIMIT 注入：拒绝负数和无效类型；LIMIT 0 合法，None 表示评测模式。
+    if limit is not None and (
+        isinstance(limit, bool) or not isinstance(limit, int) or limit < 0
+    ):
+        return CheckResult(ok=False, reason="LIMIT 上限不能为负数")
     if limit is not None and ast.args.get("limit") is None:
         ast = ast.limit(limit)
 

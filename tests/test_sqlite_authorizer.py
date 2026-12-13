@@ -87,6 +87,43 @@ def test_denies_attach_detach_and_pragma(readonly_db, sql):
     assert "not authorized" in result["error"].lower()
 
 
+def test_execute_respects_row_limit(readonly_db):
+    """执行入口必须对返回行数应用硬上限。"""
+    result = sqlite_server.execute_readonly_sql(
+        "test", "SELECT name FROM schools ORDER BY id", max_rows=1
+    )
+
+    assert result["ok"] is True
+    assert result["rows"] == [["Alpha School"]]
+    assert result["row_count"] == 1
+    assert result["truncated"] is True
+
+
+@pytest.mark.parametrize("max_rows", [-1, 0, 10_001, True])
+def test_execute_rejects_invalid_row_limits(readonly_db, max_rows):
+    """负数、零、超大值和 bool 都不能绕过执行结果上限。"""
+    result = sqlite_server.execute_readonly_sql(
+        "test", "SELECT name FROM schools", max_rows=max_rows
+    )
+
+    assert result["ok"] is False
+    assert "max_rows" in result["error"]
+
+
+@pytest.mark.parametrize("limit", [-1, 0, 101, True])
+def test_sample_values_rejects_invalid_limits(readonly_db, limit):
+    """采样工具也必须拒绝 SQLite 中代表无限制的负 LIMIT。"""
+    with pytest.raises(ValueError, match="limit must be between"):
+        sqlite_server.sample_table_values("test", "schools", ["name"], limit=limit)
+
+
+def test_sample_values_respects_limit(readonly_db):
+    """有效采样上限仍按每列生效。"""
+    result = sqlite_server.sample_table_values("test", "schools", ["name"], limit=1)
+
+    assert len(result["values"]["name"]) == 1
+
+
 def test_denies_load_extension(readonly_db):
     """即使 load_extension 函数可见，也不能由 SQL 主动加载扩展。"""
     result = sqlite_server.execute_readonly_sql(

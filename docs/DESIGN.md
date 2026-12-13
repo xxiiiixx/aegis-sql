@@ -117,12 +117,14 @@ flowchart LR
 
 当前安全边界由多层组成：
 
-1. **SQLGlot AST**：仅允许 SELECT / SetOperation 查询根节点，拦截多语句与写/管理语句；生产模式在没有 LIMIT 时注入上限。
+1. **SQLGlot AST**：只在 LangGraph Selector / Guard 路径执行；仅允许 SELECT / SetOperation 查询根节点，拦截多语句与写/管理语句，并在生产模式为没有 LIMIT 的查询注入上限。当前主图没有把完整 Schema Catalog 传给 check_sql()，因此 AST 层的表列存在性检查尚未接入主流程。
 2. **SQLite 只读连接**：使用 file:...?mode=ro 打开数据库。
 3. **SQLite Authorizer**：在 execute_readonly_sql() 上只允许 SELECT、READ、FUNCTION、RECURSIVE 操作；默认拒绝其他动作，包括 DML、DDL、ATTACH、DETACH、PRAGMA，并显式拒绝 load_extension。
-4. **执行资源控制**：Progress Handler 实现超时中断，返回行数超过上限时设置 truncated=True。
+4. **执行资源控制**：Progress Handler 实现超时中断；查询结果行数限制为 1–10,000，采样值数量限制为 1–100。AST 注入上限允许 0（零行），拒绝负数。
 
-示例：SELECT COUNT(*) FROM schools 可以通过；DELETE FROM schools 即使到达执行层，也会被 SQLite Authorizer 拒绝。
+**调用路径边界：**直接调用 FastMCP 的 execute_readonly_sql 工具不会经过 LangGraph AST Checker，因此不会自动获得 AST 白名单、Schema 预检或 LIMIT 注入；但仍会经过只读连接、SQLite Authorizer、超时和行数上限。若未来要求两种入口具有完全一致的 SQL 策略，应将共享的 SQL 预检下沉到执行入口，同时保留 eval_mode 的显式语义。
+
+示例：SELECT COUNT(*) FROM schools 可以通过；DELETE FROM schools 即使绕过 AST 检查到达执行层，也会被 SQLite Authorizer 拒绝。
 
 ### 4.2 HITL 的真实范围
 
