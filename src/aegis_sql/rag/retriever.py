@@ -6,12 +6,12 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass, field
 from functools import lru_cache
 
 from langgraph.store.postgres.aio import AsyncPostgresStore
 
+from aegis_sql.dataset import foreign_key_adjacency, load_dev_tables
 from aegis_sql.rag.fusion import rrf_fuse
 from aegis_sql.rag.indexer import (
     bm25_search,
@@ -61,25 +61,8 @@ def _foreign_key_adjacency(db_id: str) -> dict[str, set[str]]:
     输入: db_id
     输出: {表名: {相邻表名}}
     """
-    raw = json.loads((data_root() / "dev_tables.json").read_text())
-    meta = next((item for item in raw if item["db_id"] == db_id), None)
-    if not meta:
-        return {}
-
-    tables: list[str] = meta["table_names_original"]
-    columns: list[list] = meta["column_names_original"]
-
-    def resolve(index: int) -> str | None:
-        table_index, _ = columns[index]
-        return tables[table_index] if table_index >= 0 else None
-
-    adjacency: dict[str, set[str]] = {}
-    for from_idx, to_idx in meta.get("foreign_keys", []):
-        a, b = resolve(from_idx), resolve(to_idx)
-        if not a or not b or a == b:
-            continue
-        adjacency.setdefault(a, set()).add(b)
-        adjacency.setdefault(b, set()).add(a)
+    meta = load_dev_tables(data_root()).get(db_id)
+    return foreign_key_adjacency(meta)
     return adjacency
 
 
