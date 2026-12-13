@@ -97,7 +97,6 @@ def _dev_tables() -> dict[str, dict]:
 
 
 @lru_cache(maxsize=256)
-@lru_cache(maxsize=256)
 def _column_descriptions(db_id: str, table: str) -> dict[str, str]:
     """读取 database_description/<table>.csv 里的人工列说明。"""
     path = _data_root() / "dev_databases" / db_id / "database_description" / f"{table}.csv"
