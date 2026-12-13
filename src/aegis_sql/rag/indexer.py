@@ -22,6 +22,7 @@ from aegis_sql.dataset import (
     read_column_descriptions,
     read_text_with_fallback,
     sqlite_database_path,
+    validate_db_id,
 )
 
 TOKEN_RE = re.compile(r"[a-z0-9_]+")
@@ -162,6 +163,7 @@ def build_index(db_id: str, force: bool = False) -> IndexStats:
       ├─ 3. 建 FTS5 伴生索引
       └─ 4. 文档与统计一起写入 data/index_cache/<db>.json
     """
+    db_id = validate_db_id(db_id)
     started = time.monotonic()
     cache = cache_dir()
     meta_path = cache / f"{db_id}.json"
@@ -222,6 +224,7 @@ def _cached_docs(db_id: str) -> tuple[TableDoc, ...]:
 
 def load_docs(db_id: str) -> list[TableDoc]:
     """拿到某库的表文档列表（带缓存）。"""
+    db_id = validate_db_id(db_id)
     return list(_cached_docs(db_id))
 
 
@@ -253,6 +256,7 @@ def fts_search(db_id: str, terms: list[str], limit: int = 20) -> list[dict]:
       ├─ 2. 按 rank 排序取前 limit 行
       └─ 3. 任一词无解则整体返回空，交由上层 fallback 到 LIKE
     """
+    db_id = validate_db_id(db_id)
     query = " OR ".join(f'"{t}"*' for t in terms if t.strip())
     if not query or limit <= 0:
         return []
