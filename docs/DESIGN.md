@@ -19,7 +19,7 @@ AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究�
 | SQL Guard | SELECT 直接通过；DML 与 CREATE / DROP / ALTER TABLE 需要审批；ATTACH / DETACH / PRAGMA 等硬拒绝 | Selector 与 Guard 均使用完整 Schema Catalog；查询及写入目标表/列均在执行前校验 |
 | SQLite 执行 | SELECT 使用 mode=ro；审批写入使用 mode=rw、事务、超时 Progress Handler 与 SQLite Authorizer | 写入仅对 SQL_WRITE_ENABLED_DB_IDS 中的非 BIRD 数据库开放；MCP 仍只暴露只读执行工具 |
 | 自愈 | 执行失败后 Reflection，随后固定回到 Guard | 执行成功但返回零行时作为合法结果进入 Insight |
-| HITL | 图内 interrupt() 与批准/拒绝状态路由 | 没有 FastAPI resume 接口或 UI；批准不能解除 Authorizer 对写操作的拒绝 |
+| HITL | 图内 interrupt()；写操作审批绑定 SQL / db_id，批准后回 Guard 复核 | 没有 FastAPI resume 接口或 UI；BIRD 与危险操作始终拒绝 |
 | Insight | LLM 生成文字摘要；按结果形状生成简单 ECharts 柱状图配置 | 没有前端负责渲染 |
 | 持久化 | open_memory() 封装共享 PostgreSQL 连接池、AsyncPostgresSaver 与 AsyncPostgresStore | 尚未由 Web 应用 lifespan 统一管理 |
 | 评测 | BIRD EX 跑批、Schema Recall 脚本、G0–G3 配置 | 评测结果需结合配置、样本和运行方差解释 |
@@ -71,11 +71,11 @@ flowchart TD
     Schema --> Workers["Send：SQL Workers 并行生成"]
     Workers --> Selector["selector：SQL 静态过滤与候选选择"]
     Selector --> Guard["guard：SQLGlot 检查 / LIMIT"]
-    Guard -->|SELECT 通过| ReadExecute["SQLite mode=ro"]
+    Guard -->|SELECT 通过| Execute["execute：SELECT mode=ro / 审批写入 mode=rw"]
     Guard -->|授权库中的写操作| HITL["hitl：LangGraph interrupt"]
     HITL -->|approved| Guard
     HITL -->|rejected| End["END"]
-    Guard -->|审批对象复核通过| WriteExecute["SQLite mode=rw + transaction"]
+    Guard -->|审批对象复核通过| Execute
     Guard -->|未授权 / 危险 SQL| End
     Execute -->|执行成功（包括空结果）| Insight["insight：摘要 / 图表配置"]
     Execute -->|执行错误且可重试| Reflect["reflect：重写 SQL"]
