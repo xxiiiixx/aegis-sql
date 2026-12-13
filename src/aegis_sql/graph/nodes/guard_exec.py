@@ -23,7 +23,7 @@ def make_guard_node(limit: int | None = 100):
 
     def guard(state: AgentState) -> dict:
         sql = state.get("selected_sql") or ""
-        result = check_sql(sql, limit=limit)
+        result = check_sql(sql, schema=state.get("schema_catalog") or None, limit=limit)
         return {
             "guardrail_passed": result.ok,
             "selected_sql": result.safe_sql or sql,

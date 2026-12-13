@@ -28,7 +28,7 @@ class AgentState(TypedDict, total=False):
     说明:
       ├─ messages 用 add_messages reducer（追加并按 id 去重）
       ├─ candidate_sqls 用 operator.add（多个 SQL Worker 并行写入需要归约合并）
-      └─ 其余字段为普通覆盖语义（后写的节点覆盖前值）
+      └─ 其余字段为普通覆盖语义（后写的节点覆盖前值）；schema_catalog 保存完整表列目录
     """
 
     messages: Annotated[list[AnyMessage], add_messages]
@@ -42,6 +42,7 @@ class AgentState(TypedDict, total=False):
     clarified_rules: list[str]    # 经过理解和整理后，可以用于 SQL 生成的明确规则
 
     linked_schema: str            # 保存与用户问题相关的数据库结构信息
+    schema_catalog: dict[str, list[str]]  # 完整数据库表列目录，供 SQL Guard 校验
     value_hints: dict[str, list[str]] # 与问题相关的值提示
 
     candidate_sqls: Annotated[list[SQLCandidate], operator.add]
@@ -66,6 +67,7 @@ class SchemaState(TypedDict, total=False):
     tables: list[str]
     value_hints: dict[str, list[str]]
     linked_schema: str
+    schema_catalog: dict[str, list[str]]
     debug: dict[str, Any]
 
 
@@ -82,6 +84,7 @@ def new_state(db_id: str, user_query: str, evidence: str = "") -> AgentState:
         recalled_knowledge=[],
         clarified_rules=[],
         linked_schema="",
+        schema_catalog={},
         value_hints={},
         candidate_sqls=[],
         selected_sql="",

@@ -170,3 +170,34 @@ async def test_selector_preserves_explicit_zero_limit():
     )
     assert result["guardrail_passed"] is True
     assert result["selected_sql"].upper().endswith("LIMIT 0")
+
+
+async def test_selector_uses_schema_catalog_to_reject_hallucinated_columns():
+    """Selector 在选候选前就应使用完整 Schema Catalog 做列校验。"""
+    selector = make_selector(limit=100)
+    out = await selector(
+        {
+            "schema_catalog": {"schools": ["CDSCode", "School"]},
+            "candidate_sqls": [
+                {"strategy": "single", "sql": "SELECT s.not_real FROM schools AS s"}
+            ],
+        }
+    )
+    assert out["guardrail_passed"] is False
+    assert "未知列" in out["high_risk_reason"]
+
+
+async def test_selector_accepts_cte_and_derived_table_with_catalog():
+    """Selector 必须接受合法 CTE/派生表输出列。"""
+    selector = make_selector(limit=100)
+    sql = (
+        "WITH c AS (SELECT School AS school_name FROM schools) "
+        "SELECT q.school_name FROM (SELECT school_name FROM c) AS q"
+    )
+    out = await selector(
+        {
+            "schema_catalog": {"schools": ["CDSCode", "School"]},
+            "candidate_sqls": [{"strategy": "single", "sql": sql}],
+        }
+    )
+    assert out["guardrail_passed"] is True
