@@ -22,7 +22,7 @@
 - [ ] **Selector 的 eval_mode LIMIT 注入**：builder.py 关闭 Guard 的 LIMIT 注入，但 make_selector() 内部仍用默认 sql_hard_limit 调用 check_sql()。让 eval_mode 设置贯穿 Selector，并修正 limit=None 被 limit or 默认值吞掉的问题，确保 Gold SQL 对比不被改写。
 - [ ] **Selector 候选等价判断不完整**：_preview() 只取最多 200 行，且 _rows_equal() 只比较行数据；应比较列结构、完整性、截断状态与结果行数。无法证明完整等价时，不要跳过 LLM Judge。
 - [ ] **空结果被当作执行失败**：route_after_execute() 把 row_count == 0 当失败；应以执行错误/ok 状态判断 SQL 是否执行成功，空结果应允许作为合法答案返回。
-- [ ] **Schema 校验没有接入调用链**：check_sql() 支持 schema 参数，但 Selector / Guard 调用时未传入真实 Schema Catalog。补齐 Schema 来源与传递，并为 CTE、别名和子查询建立回归测试。
+- [x] **Schema 校验接入调用链**：Schema linker 将完整表列 Catalog 写入 AgentState；Selector 与 Guard 均传入 check_sql()。SQLGlot Scope Resolver 处理物理表、JOIN 别名、CTE、派生表和相关子查询，回归测试覆盖作用域与幻觉列。
 - [ ] **评测结果截断处理**：eval_runner.py 对预测结果计算 EX 时需检查 truncated；被截断的结果不能直接当作完整结果集参与准确率比较。
 - [ ] **Value Hints 跨表混淆**：retriever.py 目前以列名作为 value_hints 键；改为保留 table.column 作用域，并同步更新 Schema 渲染与 Prompt。
 - [ ] **RAG Indexer 的 db_id 校验**：mcp_server 有 db_id 正则白名单，但 rag/indexer.py 的路径拼接入口应复用同一校验，避免未来外部输入造成路径越界。
