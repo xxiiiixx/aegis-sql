@@ -22,7 +22,6 @@ from aegis_sql.dataset import (
     read_column_descriptions,
     read_text_with_fallback,
     sqlite_database_path,
-    validate_db_id,
 )
 
 TOKEN_RE = re.compile(r"[a-z0-9_]+")
@@ -164,7 +163,6 @@ def build_index(db_id: str, force: bool = False) -> IndexStats:
       └─ 4. 文档与统计一起写入 data/index_cache/<db>.json
     """
     started = time.monotonic()
-    validate_db_id(db_id)
     meta_path = cache_dir() / f"{db_id}.json"
 
     if meta_path.exists() and not force:
