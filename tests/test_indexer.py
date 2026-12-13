@@ -67,6 +67,27 @@ def test_unknown_db_raises():
         build_index("no_such_db", force=True)
 
 
+@pytest.mark.parametrize("invalid_db_id", ["", "../outside", "Bad-Name"])
+@pytest.mark.parametrize("entrypoint", ["build_index", "load_docs", "fts_search"])
+def test_indexer_entrypoints_validate_db_id_before_cache_access(
+    monkeypatch, invalid_db_id, entrypoint
+):
+    """非法 db_id 必须在缓存目录访问前被拒绝，包括空 FTS 查询。"""
+
+    def unexpected_cache_dir():
+        pytest.fail("invalid db_id must be rejected before cache path access")
+
+    monkeypatch.setattr(indexer, "cache_dir", unexpected_cache_dir)
+
+    with pytest.raises(ValueError, match="非法 db_id"):
+        if entrypoint == "build_index":
+            indexer.build_index(invalid_db_id)
+        elif entrypoint == "load_docs":
+            indexer.load_docs(invalid_db_id)
+        else:
+            indexer.fts_search(invalid_db_id, [])
+
+
 def test_csv_reader_falls_back_on_non_utf8(tmp_path):
     """BIRD 的 CSV 混有 Windows-1252 字节，解码必须回退而不是抛错。"""
     bad = tmp_path / "bad.csv"
