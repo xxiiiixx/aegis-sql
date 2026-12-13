@@ -11,7 +11,8 @@ from aegis_sql.mcp_server import sqlite_server
 @pytest.fixture
 def readonly_db(tmp_path, monkeypatch):
     """创建临时数据库并替换 db_id 路径，隔离真实数据集依赖。"""
-    db_path = tmp_path / "sample.sqlite"
+    db_path = tmp_path / "MINIDEV" / "dev_databases" / "test" / "test.sqlite"
+    db_path.parent.mkdir(parents=True)
     with sqlite3.connect(db_path) as conn:
         conn.execute(
             "CREATE TABLE schools (id INTEGER PRIMARY KEY, name TEXT, county TEXT)"
@@ -29,8 +30,11 @@ def test_write_allowlist_excludes_bird_databases_even_when_configured(
     readonly_db, monkeypatch
 ):
     """只有配置白名单中的自定义库可写；官方 BIRD ID 始终被拒绝。"""
-    from types import SimpleNamespace
-
+    monkeypatch.setattr(
+        sqlite_server,
+        "_data_root",
+        lambda: readonly_db.parents[2],
+    )
     monkeypatch.setattr(
         sqlite_server,
         "get_settings",
@@ -48,6 +52,8 @@ def test_approved_write_executes_dml_and_table_ddl_transactionally(
     readonly_db, monkeypatch
 ):
     """显式授权的数据库可执行 DML 与表 DDL，返回影响行数并提交事务。"""
+    monkeypatch.setattr(sqlite_server, "_data_root", lambda: readonly_db.parents[2])
+    monkeypatch.setattr(sqlite_server, "_dev_tables", lambda: {})
     monkeypatch.setattr(sqlite_server, "is_write_enabled_database", lambda _db_id: True)
 
     inserted = sqlite_server.execute_approved_sql(
@@ -132,6 +138,8 @@ def test_approved_write_channel_still_denies_unsafe_or_unsupported_sql(
     readonly_db, monkeypatch, sql
 ):
     """审批写入通道仍硬拒绝环境操作、临时表与未授权 DDL 类型。"""
+    monkeypatch.setattr(sqlite_server, "_data_root", lambda: readonly_db.parents[2])
+    monkeypatch.setattr(sqlite_server, "_dev_tables", lambda: {})
     monkeypatch.setattr(sqlite_server, "is_write_enabled_database", lambda _db_id: True)
     result = sqlite_server.execute_approved_sql(
         "custom_db", sql, approved=True
