@@ -47,7 +47,7 @@ class RetrievalResult:
     db_id: str
     question: str
     tables: list[TableHit] = field(default_factory=list)
-    value_hints: dict[str, list[str]] = field(default_factory=dict)
+    value_hints: dict[str, list[str]] = field(default_factory=dict)  # table.column -> matching stored values
     debug: dict = field(default_factory=dict)
 
     def table_names(self) -> list[str]:
@@ -140,13 +140,13 @@ async def retrieve(
 ) -> RetrievalResult:
     """混合检索：两路召回 → RRF 融合 → 外键扩展 → 值对齐。
     输入: db_id, question, store（None 则跳过向量路）, top_k, vector_k, expand, align_values
-    输出: RetrievalResult(tables, value_hints, debug)
+    输出: RetrievalResult(tables, value_hints（table.column -> 真实值）, debug)
     步骤:
       ├─ 1. BM25 召回（本地、零成本）
       ├─ 2. 向量召回（需要带 index 的 store）
       ├─ 3. 两路名次做 RRF 融合，取前 top_k 张表
       ├─ 4. 外键扩展，把 JOIN 中间表补到尾部
-      └─ 5. 用 FTS5 把问题里的词对到库内真实值，产出 value_hints
+      └─ 5. 用 FTS5 把问题里的词对到库内真实值，按 table.column 分组产出 value_hints
     """
     result = RetrievalResult(db_id=db_id, question=question)
 
@@ -192,7 +192,8 @@ async def retrieve(
         if terms:
             hits = fts_search(db_id, terms, limit=15)
             for hit in hits:
-                bucket = result.value_hints.setdefault(hit["column"], [])
+                table_column = f"{hit['table']}.{hit['column']}"
+                bucket = result.value_hints.setdefault(table_column, [])
                 if hit["value"] not in bucket and len(bucket) < 3:
                     bucket.append(hit["value"])
 

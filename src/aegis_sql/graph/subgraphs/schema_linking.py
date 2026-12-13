@@ -16,7 +16,7 @@ from aegis_sql.rag.retriever import retrieve
 
 def render_linked_schema(schema: dict[str, Any], value_hints: dict[str, list[str]]) -> str:
     """把选中的表渲染成给模型读的文本（也就是“喂表”的内容）。
-    输入: schema（get_database_schema 的返回）, value_hints（{列: [真实值]}）
+    输入: schema（get_database_schema 的返回）, value_hints（{表.列: [真实值]}）
     输出: 一段纯文本：TABLE 定义 + 外键 + 值提示
     步骤:
       ├─ 1. 每个表一行 TABLE 名(列 类型 PK/…)
@@ -35,8 +35,8 @@ def render_linked_schema(schema: dict[str, Any], value_hints: dict[str, list[str
 
     if value_hints:
         lines.append("-- 库内真实值提示 --")
-        for column, values in list(value_hints.items())[:3]:
-            lines.append(f"  {column} in {values[:3]}")
+        for table_column, values in list(value_hints.items())[:3]:
+            lines.append(f"  {table_column} in {values[:3]}")
     return "\n".join(lines)
 
 

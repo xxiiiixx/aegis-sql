@@ -121,3 +121,24 @@ async def test_retrieve_keeps_sources_from_all_candidate_lists(monkeypatch):
 
     assert result.tables[0].table == "satscores"
     assert result.tables[0].sources == ("bm25", "vector")
+
+
+async def test_retrieve_keeps_value_hints_separate_for_same_named_columns(monkeypatch):
+    """不同表的同名列必须分别保留值提示，不能按列名混合。"""
+    hits = [
+        {"table": "students", "column": "name", "value": "Alice"},
+        {"table": "teachers", "column": "name", "value": "Taylor"},
+        {"table": "students", "column": "name", "value": "Bob"},
+        {"table": "teachers", "column": "name", "value": "Jordan"},
+    ]
+    monkeypatch.setattr(retriever_module, "bm25_search", lambda *args, **kwargs: [])
+    monkeypatch.setattr(retriever_module, "load_docs", lambda db_id: [])
+    monkeypatch.setattr(retriever_module, "fts_search", lambda *args, **kwargs: hits)
+
+    result = await retrieve("sample", "Alice Taylor", store=None, expand=False)
+
+    assert result.value_hints == {
+        "students.name": ["Alice", "Bob"],
+        "teachers.name": ["Taylor", "Jordan"],
+    }
+    assert "name" not in result.value_hints

@@ -63,13 +63,16 @@ def extract_sql(text: str) -> str:
 def build_worker_prompt(state: dict[str, Any], strategy: str) -> str:
     """把表结构、值提示、问题与策略拼成 Worker 的输入。"""
     hints = state.get("value_hints") or {}
-    hint_lines = [f"- {col}: {values[:3]}" for col, values in list(hints.items())[:5]]
+    hint_lines = [
+        f"- {table_column}: {values[:3]}"
+        for table_column, values in list(hints.items())[:5]
+    ]
     evidence = (state.get("evidence") or "").strip()
     return "\n".join(
         [
             f"数据库: {state['db_id']}",
             state.get("linked_schema", ""),
-            "库内真实值提示:" if hint_lines else "",
+            "库内真实值提示（table.column 表示所属表和列）:" if hint_lines else "",
             *hint_lines,
             "-- 业务口径 --" if evidence else "",
             evidence,
