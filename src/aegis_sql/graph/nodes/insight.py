@@ -12,6 +12,8 @@ from aegis_sql.graph.state import AgentState
 INSIGHT_PROMPT = (
     "你是数据分析师。根据 SQL 结果回答用户问题，用中文给出 2~3 句结论，"
     "必须点到关键数字；不要复述 SQL，不要编造结果里没有的数据。"
+    "如果 SQL 执行成功但结果行数为 0，明确说明没有找到符合条件的记录；"
+    "不要将空结果描述为执行失败，也不要猜测没有记录的原因。"
 )
 
 
@@ -46,15 +48,16 @@ def build_insight_prompt(state: AgentState) -> str:
     result = state.get("exec_result") or {}
     columns = result.get("columns") or []
     rows = (result.get("rows") or [])[:20]
-    return "\n".join(
-        [
-            f"用户问题: {state.get('rewritten_query') or state.get('user_query', '')}",
-            f"执行 SQL: {state.get('selected_sql')}",
-            f"结果列: {columns}",
-            f"结果行(最多 20 行): {rows}",
-            f"总行数: {result.get('row_count')}",
-        ]
-    )
+    lines = [
+        f"用户问题: {state.get('rewritten_query') or state.get('user_query', '')}",
+        f"执行 SQL: {state.get('selected_sql')}",
+        f"结果列: {columns}",
+        f"结果行(最多 20 行): {rows}",
+        f"总行数: {result.get('row_count')}",
+    ]
+    if result.get("ok") is True and result.get("row_count") == 0:
+        lines.append("执行状态: 查询成功，但没有找到符合条件的记录。")
+    return "\n".join(lines)
 
 
 def make_insight_node(llm: BaseChatModel):

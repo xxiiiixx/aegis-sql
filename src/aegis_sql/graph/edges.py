@@ -28,13 +28,13 @@ def route_after_hitl(state: AgentState) -> str:
 def route_after_execute(state: AgentState, *, max_retry: int | None = None) -> str:
     """执行之后的去向：成功收尾；可重试则反思；否则兜底。
     判断依据:
-      ├─ ok 且非空集 → success
-      ├─ 报错或空集且 retry_count < max_retry → reflect
+      ├─ ok 且无执行错误 → success（允许零行结果）
+      ├─ 执行失败且 retry_count < max_retry → reflect
       └─ 其余 → fallback
     """
     limit = max_retry if max_retry is not None else get_settings().max_retry
     result = state.get("exec_result") or {}
-    failed = bool(state.get("exec_error")) or not result.get("ok") or result.get("row_count", 0) == 0
+    failed = bool(state.get("exec_error")) or result.get("ok") is not True
 
     if not failed:
         return "success"

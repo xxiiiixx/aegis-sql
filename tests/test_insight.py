@@ -7,7 +7,11 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
 from aegis_sql.graph.builder import build_graph
-from aegis_sql.graph.nodes.insight import build_echarts_option, make_insight_node
+from aegis_sql.graph.nodes.insight import (
+    build_echarts_option,
+    build_insight_prompt,
+    make_insight_node,
+)
 from aegis_sql.graph.state import new_state
 
 DATA_OK = Path("data/bird_mini_dev/minidev/MINIDEV/dev_tables.json").exists()
@@ -26,6 +30,23 @@ def test_echarts_none_for_single_value_or_text():
     assert build_echarts_option(["n"], [[42]]) is None
     assert build_echarts_option(["a", "b"], [["x", "y"], ["z", "w"]]) is None
     assert build_echarts_option([], []) is None
+
+
+def test_empty_result_prompt_explains_successful_empty_result():
+    """成功但零行时，应明确告诉 Insight 这是没有匹配记录，而非执行失败。"""
+    prompt = build_insight_prompt(
+        {
+            "rewritten_query": "find schools in an unknown county",
+            "selected_sql": "SELECT School FROM schools WHERE County = 'unknown'",
+            "exec_result": {
+                "ok": True,
+                "columns": ["School"],
+                "rows": [],
+                "row_count": 0,
+            },
+        }
+    )
+    assert "查询成功，但没有找到符合条件的记录" in prompt
 
 
 async def test_insight_node_writes_summary_and_chart():
