@@ -5,7 +5,6 @@
 
 import math
 import socket
-from pathlib import Path
 
 import pytest
 
