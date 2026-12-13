@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 from langgraph.types import interrupt
@@ -141,9 +142,13 @@ def hitl_node(state: AgentState) -> dict:
     """暂停图并审批具体 SQL；审批结果同时绑定 SQL 与数据库。"""
     pending_sql = state.get("pending_approval_sql") or ""
     pending_db_id = state.get("pending_approval_db_id") or ""
+    approval_id = hashlib.sha256(
+        f"{pending_db_id}\0{pending_sql}".encode("utf-8")
+    ).hexdigest()
     decision: Any = interrupt(
         {
             "type": "approve_sql",
+            "approval_id": approval_id,
             "db_id": pending_db_id,
             "sql": pending_sql,
             "operation": state.get("sql_operation"),
@@ -151,9 +156,9 @@ def hitl_node(state: AgentState) -> dict:
         }
     )
     explicitly_approved = (
-        decision.get("approved") is True
-        if isinstance(decision, dict)
-        else decision is True
+        isinstance(decision, dict)
+        and decision.get("approved") is True
+        and decision.get("approval_id") == approval_id
     )
     # 如果挂起期间 SQL 或 db_id 被修改，旧审批不能授权新的执行对象。
     target_unchanged = (
