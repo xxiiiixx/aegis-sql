@@ -21,7 +21,7 @@ def route_after_guard(state: AgentState, *, eval_mode: bool = False) -> str:
 
 
 def route_after_hitl(state: AgentState) -> str:
-    """审批通过后回到 Guard 复核 SQL 与数据库绑定；拒绝则结束。"""
+    """审批通过后回到 Guard 复核 SQL 与数据库绑定；拒绝或审批标识不匹配则结束。"""
     return "guard" if state.get("hitl_approved") is True else END
 
 
