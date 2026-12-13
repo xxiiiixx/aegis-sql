@@ -67,7 +67,14 @@ def build_graph(
     if llm is not None:
         # 3.3：Send 并行派生多个 SQL Worker，再由 Selector 选优
         graph.add_node("sql_worker", make_sql_worker(llm))
-        graph.add_node("selector", make_selector(llm=llm if enable_multi else None))
+        settings = get_settings()
+        graph.add_node(
+            "selector",
+            make_selector(
+                limit=None if eval_mode else settings.sql_hard_limit,
+                llm=llm if enable_multi else None,
+            ),
+        )
         strategies = list(STRATEGIES) if enable_multi else ["decompose"]
         graph.add_conditional_edges(
             "schema_link", lambda state: fanout_sql_workers(state, strategies), ["sql_worker"]
@@ -76,7 +83,6 @@ def build_graph(
 
         # 3.4：护栏 → （审批）→ 执行 → 自愈 / 兜底
         # 评测模式：不注入 LIMIT、放宽返回行数，保证与金标 SQL 可比
-        settings = get_settings()
         graph.add_node("guard", make_guard_node(None if eval_mode else settings.sql_hard_limit))
         graph.add_node("hitl", hitl_node)
         graph.add_node(
