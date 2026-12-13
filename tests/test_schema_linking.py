@@ -45,6 +45,50 @@ async def test_full_schema_mode_does_not_build_rag_subgraph(monkeypatch):
     assert out["schema_catalog"] == {"schools": ["School"]}
 
 
+async def test_rag_linker_keeps_full_catalog_beyond_retrieved_tables(monkeypatch):
+    """Prompt 只展示召回表，但 Guard catalog 必须包含未被 RAG 召回的真实表。"""
+
+    class _Retrieval:
+        value_hints = {}
+        debug = {"bm25": ["schools"]}
+
+        def table_names(self):
+            return ["schools"]
+
+    async def fake_retrieve(*args, **kwargs):
+        return _Retrieval()
+
+    monkeypatch.setattr(
+        "aegis_sql.graph.subgraphs.schema_linking.retrieve", fake_retrieve
+    )
+    monkeypatch.setattr(
+        "aegis_sql.graph.subgraphs.schema_linking.get_database_schema",
+        lambda db_id: {
+            "db_id": db_id,
+            "tables": {
+                "schools": {
+                    "columns": [{"name": "School", "type": "TEXT"}],
+                    "foreign_keys": [],
+                },
+                "frpm": {
+                    "columns": [{"name": "CDSCode", "type": "TEXT"}],
+                    "foreign_keys": [],
+                },
+            },
+        },
+    )
+
+    subgraph = build_schema_subgraph(store=None)
+    out = await subgraph.ainvoke({"db_id": "sample_db", "question": "schools"})
+
+    assert "TABLE schools(" in out["linked_schema"]
+    assert "TABLE frpm(" not in out["linked_schema"]
+    assert out["schema_catalog"] == {
+        "schools": ["School"],
+        "frpm": ["CDSCode"],
+    }
+
+
 def _pg_up() -> bool:
     try:
         with socket.create_connection(("127.0.0.1", 5432), timeout=1):
