@@ -124,6 +124,7 @@ def make_schema_link_node(store: Any | None = None, top_k: int = 5, use_rag: boo
         )
         return {
             "linked_schema": out.get("linked_schema", ""),
+            "schema_catalog": out.get("schema_catalog", {}),
             "value_hints": out.get("value_hints", {}),
         }
 
