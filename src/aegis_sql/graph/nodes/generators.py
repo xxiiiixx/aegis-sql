@@ -17,6 +17,7 @@ from aegis_sql.config import get_settings
 from aegis_sql.graph.state import AgentState, SQLCandidate
 from aegis_sql.guardrails.ast_checker import check_sql
 from aegis_sql.mcp_server.sqlite_server import execute_readonly_sql
+from aegis_sql.sql_results import normalize_rows
 
 SYSTEM_PROMPT = (
     "你是严谨的数据分析师，只能使用给定表结构里的表和列写 SQLite 查询。\n"
@@ -159,12 +160,7 @@ def _preview(db_id: str, sql: str, max_rows: int = 200) -> dict[str, Any]:
 
 def _rows_equal(a: list[list[Any]], b: list[list[Any]]) -> bool:
     """比较两份结果是否等价：浮点四舍五入到 4 位后按多重集合比较。"""
-    def norm(rows: list[list[Any]]) -> list[list[Any]]:
-        return sorted(
-            [[round(v, 4) if isinstance(v, float) else v for v in row] for row in rows],
-            key=repr,
-        )
-    return norm(a) == norm(b)
+    return normalize_rows(a) == normalize_rows(b)
 
 
 async def _pick_with_judge(llm: BaseChatModel, state: AgentState, valid: list[dict[str, Any]]) -> dict[str, Any]:
