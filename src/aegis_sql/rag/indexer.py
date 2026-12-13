@@ -20,7 +20,7 @@ from aegis_sql.config import get_settings
 from aegis_sql.dataset import (
     minidev_root,
     read_column_descriptions,
-    read_text_with_fallback as _read_text_with_fallback,
+    read_text_with_fallback,
     sqlite_database_path,
     validate_db_id,
 )
@@ -68,6 +68,11 @@ def tokenize(text: str) -> list[str]:
     输出: token 列表（中文目前按原样保留整段，BIRD 语料是英文，够用）
     """
     return TOKEN_RE.findall(text.lower())
+
+
+def _read_text_with_fallback(path: Path) -> str:
+    """兼容旧测试与调用方；实际解码逻辑集中在 dataset 模块。"""
+    return read_text_with_fallback(path)
 
 
 def _column_descriptions(db_id: str, table: str) -> dict[str, str]:
