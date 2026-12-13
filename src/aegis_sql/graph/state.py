@@ -53,8 +53,10 @@ class AgentState(TypedDict, total=False):
     approval_required: bool        # 当前 SQL 是否必须经过人工审批
     sql_operation: str             # SELECT / INSERT / UPDATE / DELETE / 表 DDL
     hitl_approved: bool            # 人工审批结果（仅在 HITL 恢复后写入）
-    approved_sql: str              # 本次审批绑定的 SQL 原文
-    approved_db_id: str            # 本次审批绑定的数据库
+    pending_approval_sql: str      # 发起审批时冻结的 SQL
+    pending_approval_db_id: str    # 发起审批时冻结的数据库
+    approved_sql: str              # 审批通过后绑定的 SQL 原文
+    approved_db_id: str            # 审批通过后绑定的数据库
     exec_result: dict[str, Any]
     exec_error: str | None
     retry_count: int
@@ -97,6 +99,8 @@ def new_state(db_id: str, user_query: str, evidence: str = "") -> AgentState:
         approval_required=False,
         sql_operation="",
         hitl_approved=False,
+        pending_approval_sql="",
+        pending_approval_db_id="",
         approved_sql="",
         approved_db_id="",
         exec_result={},
