@@ -36,6 +36,12 @@ def init_node(state: AgentState) -> dict[str, Any]:
     return {
         "rewritten_query": query,
         "messages": [HumanMessage(content=query)],
+        # 外部输入不能伪造审批状态；只有本次图内 interrupt 恢复才能写入审批绑定。
+        "approval_required": False,
+        "hitl_approved": False,
+        "approved_sql": "",
+        "approved_db_id": "",
+        "sql_operation": "",
     }
 
 
