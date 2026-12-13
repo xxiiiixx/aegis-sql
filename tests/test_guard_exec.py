@@ -90,8 +90,8 @@ async def test_full_graph_self_heals_with_fake_llm():
     llm = GenericFakeChatModel(
         messages=iter(
             [
-                AIMessage(content="SELECT nope FROM schools"),
-                AIMessage(content="SELECT nope FROM schools"),
+                AIMessage(content="SELECT missing_function(School) FROM schools"),
+                AIMessage(content="SELECT missing_function(School) FROM schools"),
                 AIMessage(content="SELECT COUNT(*) FROM schools"),
                 AIMessage(content="修正后查询成功。"),
             ]
