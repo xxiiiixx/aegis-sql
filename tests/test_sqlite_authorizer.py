@@ -146,6 +146,29 @@ def test_approved_authorizer_still_denies_load_extension(readonly_db):
             conn.execute("SELECT load_extension('untrusted_extension')")
 
 
+def test_write_allowlist_rejects_symlink_outside_database_root(
+    tmp_path, monkeypatch
+):
+    """写权限白名单不能借数据库文件 symlink 越出配置的数据目录。"""
+    root = tmp_path / "MINIDEV"
+    database_dir = root / "dev_databases" / "custom_db"
+    database_dir.mkdir(parents=True)
+    outside = tmp_path / "outside.sqlite"
+    with sqlite3.connect(outside) as conn:
+        conn.execute("CREATE TABLE t (id INTEGER)")
+    (database_dir / "custom_db.sqlite").symlink_to(outside)
+
+    monkeypatch.setattr(sqlite_server, "_data_root", lambda: root)
+    monkeypatch.setattr(
+        sqlite_server,
+        "get_settings",
+        lambda: SimpleNamespace(sql_write_enabled_db_ids="custom_db"),
+    )
+    monkeypatch.setattr(sqlite_server, "_dev_tables", lambda: {})
+
+    assert sqlite_server.is_write_enabled_database("custom_db") is False
+
+
 def test_allows_select_functions_and_recursive_cte(readonly_db):
     """普通查询、内置函数和递归 CTE 应正常执行。"""
     result = sqlite_server.execute_readonly_sql(
