@@ -83,6 +83,8 @@ async def test_subgraph_links_schema_offline():
     assert out["tables"]
     assert "TABLE " in out["linked_schema"]
     assert out["debug"]["bm25"]
+    assert "schools" in out["schema_catalog"]
+    assert out["schema_catalog"]["schools"]
 
 
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
