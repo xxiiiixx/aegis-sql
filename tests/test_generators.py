@@ -159,3 +159,14 @@ async def test_selector_falls_back_when_judge_output_invalid():
     )
     assert llm.calls == 1
     assert "schools" in out["selected_sql"]
+
+
+
+async def test_selector_preserves_explicit_zero_limit():
+    """limit=0 是显式配置，不能被默认 SQL_HARD_LIMIT 覆盖。"""
+    selector = make_selector(limit=0)
+    result = await selector(
+        {"candidate_sqls": [{"strategy": "single", "sql": "SELECT 1"}]}
+    )
+    assert result["guardrail_passed"] is True
+    assert result["selected_sql"].upper().endswith("LIMIT 0")
