@@ -143,7 +143,7 @@ def hitl_node(state: AgentState) -> dict:
     pending_sql = state.get("pending_approval_sql") or ""
     pending_db_id = state.get("pending_approval_db_id") or ""
     approval_id = hashlib.sha256(
-        f"{pending_db_id}\0{pending_sql}".encode("utf-8")
+        f"{pending_db_id}\0{pending_sql}".encode()
     ).hexdigest()
     decision: Any = interrupt(
         {
