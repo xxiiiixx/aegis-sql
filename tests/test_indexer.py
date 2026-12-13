@@ -1,7 +1,10 @@
 """离线索引（BM25 语料 + FTS5 值索引）的测试。"""
 
+import sqlite3
+
 import pytest
 
+from aegis_sql.rag import indexer
 from aegis_sql.rag.indexer import (
     _read_text_with_fallback,
     bm25_search,
@@ -71,3 +74,98 @@ def test_csv_reader_falls_back_on_non_utf8(tmp_path):
     text = _read_text_with_fallback(bad)
     assert "original_column_name" in text
     assert "\x95" not in text
+
+
+
+def _stub_index_build(monkeypatch, tmp_path):
+    cache = tmp_path / "index_cache"
+    cache.mkdir()
+    source_db = tmp_path / "source.sqlite"
+    sqlite3.connect(source_db).close()
+    current = {"table": "before"}
+    calls = {"fts": 0}
+
+    monkeypatch.setattr(indexer, "cache_dir", lambda: cache)
+    monkeypatch.setattr(indexer, "data_root", lambda: tmp_path)
+    monkeypatch.setattr(indexer, "sqlite_database_path", lambda *_: source_db)
+
+    def build_docs(db_id, conn):
+        return [
+            indexer.TableDoc(
+                db_id=db_id,
+                table=current["table"],
+                columns=["id"],
+                text=current["table"],
+            )
+        ]
+
+    def build_fts(db_id, conn, docs):
+        calls["fts"] += 1
+        fts_path = cache / f"{db_id}_fts.sqlite"
+        if fts_path.exists():
+            fts_path.unlink()
+        fts = sqlite3.connect(fts_path)
+        try:
+            fts.execute(
+                "CREATE VIRTUAL TABLE values_fts USING fts5("
+                "table_name UNINDEXED, column_name UNINDEXED, value)"
+            )
+            fts.execute(
+                "INSERT INTO values_fts VALUES (?,?,?)",
+                (docs[0].table, "name", docs[0].table),
+            )
+            fts.commit()
+        finally:
+            fts.close()
+        return 1
+
+    monkeypatch.setattr(indexer, "_build_docs", build_docs)
+    monkeypatch.setattr(indexer, "_build_fts", build_fts)
+    indexer._cached_docs.cache_clear()
+    return cache, current, calls
+
+
+def test_force_rebuild_invalidates_cached_docs(monkeypatch, tmp_path):
+    """强制重建后，进程内 LRU 不应继续返回旧表文档。"""
+    _, current, _ = _stub_index_build(monkeypatch, tmp_path)
+    try:
+        indexer.build_index("sample", force=True)
+        assert indexer.load_docs("sample")[0].table == "before"
+
+        current["table"] = "after"
+        indexer.build_index("sample", force=True)
+
+        assert indexer.load_docs("sample")[0].table == "after"
+    finally:
+        indexer._cached_docs.cache_clear()
+
+
+def test_missing_fts_sidecar_is_rebuilt_with_metadata_cache(monkeypatch, tmp_path):
+    """元数据仍在但 FTS5 文件丢失时，应重建伴生索引而非返回空结果。"""
+    cache, _, calls = _stub_index_build(monkeypatch, tmp_path)
+    try:
+        indexer.build_index("sample", force=True)
+        fts_path = cache / "sample_fts.sqlite"
+        assert fts_path.exists()
+        fts_path.unlink()
+
+        hits = indexer.fts_search("sample", ["before"])
+
+        assert calls["fts"] == 2
+        assert hits == [{"table": "before", "column": "name", "value": "before"}]
+    finally:
+        indexer._cached_docs.cache_clear()
+
+
+
+def test_fts_search_empty_query_does_not_build_index(monkeypatch, tmp_path):
+    """空词表或零结果上限应直接返回，不触发昂贵的离线索引构建。"""
+    monkeypatch.setattr(indexer, "cache_dir", lambda: tmp_path)
+
+    def unexpected_build(db_id):
+        pytest.fail("empty FTS query must not build the index")
+
+    monkeypatch.setattr(indexer, "build_index", unexpected_build)
+    assert indexer.fts_search("sample", []) == []
+    assert indexer.fts_search("sample", ["   "]) == []
+    assert indexer.fts_search("sample", ["before"], limit=0) == []

@@ -34,6 +34,8 @@ def test_hashing_embed_is_deterministic_and_normalized():
     assert a == b
     assert len(a) == 1024
     assert abs(math.sqrt(sum(x * x for x in a)) - 1.0) < 1e-6
+    with pytest.raises(ValueError, match="positive integer"):
+        hashing_embed(dims=0)
 
 
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
@@ -72,3 +74,6 @@ def test_rrf_fuse_merges_and_ranks():
 
     single = rrf_fuse([["a", "b", "c"]], top_k=2)
     assert [n for n, _ in single] == ["a", "b"]
+    assert rrf_fuse([["a", "b"]], top_k=0) == []
+    with pytest.raises(ValueError, match="top_k"):
+        rrf_fuse([["a", "b"]], top_k=-1)

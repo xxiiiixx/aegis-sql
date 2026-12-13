@@ -1,15 +1,15 @@
 """混合检索器的测试：外键扩展 / 词提取 / 两路融合 / 无向量降级。"""
 
 import socket
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from aegis_sql.rag import retriever as retriever_module
 from aegis_sql.rag.retriever import expand_foreign_keys, extract_terms, retrieve
 
-pytestmark = pytest.mark.skipif(
-    not __import__("pathlib").Path("data/bird_mini_dev/minidev/MINIDEV/dev_tables.json").exists(),
-    reason="BIRD 数据未下载",
-)
+DATA_OK = Path("data/bird_mini_dev/minidev/MINIDEV/dev_tables.json").exists()
 
 
 def _pg_up() -> bool:
@@ -20,12 +20,14 @@ def _pg_up() -> bool:
         return False
 
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 def test_expand_foreign_keys_adds_join_neighbours():
     """account 表的外键邻居应包含 district（account.district_id → district）。"""
     added = expand_foreign_keys("financial", ["account"], max_add=5)
     assert "district" in added
 
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 def test_expand_respects_max_add():
     added = expand_foreign_keys("financial", ["account", "disp"], max_add=2)
     assert len(added) <= 2
@@ -38,6 +40,7 @@ def test_extract_terms_drops_stopwords_and_short_tokens():
     assert all(len(t) >= 3 for t in terms)
 
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 async def test_retrieve_degrades_without_store():
     """没有 store 时只走 BM25，不应抛错，debug 里应标明向量为空。"""
     result = await retrieve("california_schools", "SAT score of schools", store=None)
@@ -46,6 +49,7 @@ async def test_retrieve_degrades_without_store():
     assert result.debug["bm25"]
 
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 @pytest.mark.skipif(not _pg_up(), reason="本地 PostgreSQL 未启动")
 async def test_retrieve_with_vector_and_values():
     """有 store 时两路都应命中，且能给出库内真实值提示。"""
@@ -65,6 +69,7 @@ async def test_retrieve_with_vector_and_values():
     assert result.debug["vector"]
     assert result.value_hints
 
+@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 def test_expand_reaches_two_hop_neighbour():
     """外键扩展要能走到 2 跳：financial #234 需要 account→disp→client。"""
     added = expand_foreign_keys(
@@ -75,3 +80,44 @@ def test_expand_reaches_two_hop_neighbour():
     )
     assert "client" in added
     assert "district" in added
+
+
+def test_extract_terms_returns_empty_for_nonpositive_limit():
+    """limit 为零或负数时不应意外返回一个 token。"""
+    assert extract_terms("average SAT score", limit=0) == []
+    assert extract_terms("average SAT score", limit=-1) == []
+
+
+
+async def test_retrieve_keeps_sources_from_all_candidate_lists(monkeypatch):
+    """融合结果在各路 top_k 截断前出现时，来源标签仍应完整。"""
+    bm25_docs = [SimpleNamespace(table="schools"), SimpleNamespace(table="satscores")]
+    vector_hits = [
+        {"table": "satscores", "score": 0.9, "text": ""},
+        {"table": "frpm", "score": 0.8, "text": ""},
+    ]
+
+    monkeypatch.setattr(
+        retriever_module,
+        "bm25_search",
+        lambda *args, **kwargs: [(doc, 1.0) for doc in bm25_docs],
+    )
+
+    async def fake_vector_search(*args, **kwargs):
+        return vector_hits
+
+    monkeypatch.setattr(retriever_module, "vector_search", fake_vector_search)
+    monkeypatch.setattr(retriever_module, "load_docs", lambda db_id: bm25_docs)
+
+    result = await retriever_module.retrieve(
+        "sample",
+        "query",
+        store=object(),
+        top_k=1,
+        vector_k=2,
+        expand=False,
+        align_values=False,
+    )
+
+    assert result.tables[0].table == "satscores"
+    assert result.tables[0].sources == ("bm25", "vector")

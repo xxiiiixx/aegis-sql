@@ -78,9 +78,8 @@ async def open_memory(
         open=False,                   # 先不打开连接池，后续 await pool.open() 再打开
         kwargs={"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row},   # 默认自动提交事务 禁用自动准备语句阈值机制 查询结果按字典形式返回
     )
-    await pool.open(wait=True, timeout=10)   # 等待连接池打开，超时 10 秒
-
     try:
+        await pool.open(wait=True, timeout=10)   # 等待连接池打开，超时 10 秒
         saver = AsyncPostgresSaver(conn=pool)
         store = AsyncPostgresStore(conn=pool, index=build_index_config(settings, embed))
         if setup:
