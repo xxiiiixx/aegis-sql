@@ -1,4 +1,4 @@
-"""护栏、只读执行与 HITL 审批节点。
+"""SQL 护栏、只读查询、审批写入与 HITL 节点。
 
 自愈环的硬约束：反思后必须回到 guard 节点，不能绕过护栏直接执行。
 """
@@ -23,7 +23,7 @@ from aegis_sql.mcp_server.sqlite_server import (
 def make_guard_node(limit: int | None = 100):
     """构造护栏节点。
     输入: limit（LIMIT 注入上限；None 表示评测模式不注入）
-    输出: 节点函数 -> {"guardrail_passed", "selected_sql", "high_risk_reason", "exec_error"}
+    输出: 节点函数 -> 安全状态、审批要求、操作类型与待执行 SQL
     """
 
     def guard(state: AgentState) -> dict:
