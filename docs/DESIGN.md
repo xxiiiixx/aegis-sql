@@ -123,7 +123,7 @@ flowchart LR
 
 1. **SQLGlot AST**：SELECT / SetOperation 直接通过；INSERT / UPDATE / DELETE 与 CREATE / DROP / ALTER TABLE 只有显式启用写操作时才标记为需审批。多语句、ATTACH、DETACH、PRAGMA、临时表和未支持的 DDL 始终拒绝。SELECT 在生产模式下按需注入 LIMIT；写操作不注入 LIMIT。
 2. **只读执行通道**：execute_readonly_sql() 使用 file:...?mode=ro，只允许 SELECT、READ、FUNCTION、RECURSIVE；即使有人绕过图内审批，直接调用 MCP 工具也不能写库。
-3. **审批写入通道**：execute_approved_sql() 不注册为 MCP 工具。只有审批结果为布尔 True、SQL 与 db_id 与审批记录完全一致、且 db_id 在 SQL_WRITE_ENABLED_DB_IDS 白名单中时才会执行。BIRD dev_tables.json 中的数据库始终只读，不能通过配置覆盖。
+3. **审批写入通道**：execute_approved_sql() 不注册为 MCP 工具。只有图内收到明确批准、恢复请求回传与 SQL + db_id 绑定的 approval_id、审批记录仍与当前 SQL / db_id 一致，且 db_id 在 SQL_WRITE_ENABLED_DB_IDS 白名单中时才会执行。BIRD dev_tables.json 中的数据库始终只读，不能通过配置覆盖。
 4. **SQLite Authorizer**：写入通道只允许 main 数据库中的 INSERT / UPDATE / DELETE 与普通表 CREATE / DROP / ALTER；ATTACH、DETACH、PRAGMA、load_extension、临时表、虚拟表和其他 DDL 仍然拒绝。
 5. **事务与资源控制**：写操作使用 BEGIN IMMEDIATE；成功提交，SQL 执行失败时回滚。Progress Handler 实现超时中断；返回行数限制为 1–10,000。SELECT 的 AST 注入上限允许 0（零行），拒绝负数。
 
@@ -137,7 +137,7 @@ SQL_WRITE_ENABLED_DB_IDS=customer_db,inventory_db
 
 **调用路径边界：**直接调用 FastMCP 的 execute_readonly_sql 工具不会经过 LangGraph AST Checker，因此不会自动获得 AST 白名单、Schema 预检或 LIMIT 注入；但仍会经过只读连接、SQLite Authorizer、超时和行数上限。若未来要求两种入口具有完全一致的 SQL 策略，应将共享的 SQL 预检下沉到执行入口，同时保留 eval_mode 的显式语义。
 
-示例：SELECT COUNT(*) FROM schools 可以通过；DELETE FROM schools 即使绕过 AST 检查到达执行层，也会被 SQLite Authorizer 拒绝。
+示例：SELECT COUNT(*) FROM schools 通过只读通道执行；DELETE FROM schools 直接调用 MCP 的 execute_readonly_sql() 会被 Authorizer 拒绝，而在白名单自定义库中通过 HITL 审批的 DELETE 才能进入受限写入通道。
 
 ### 4.2 HITL 的真实范围
 
@@ -145,7 +145,7 @@ SQL_WRITE_ENABLED_DB_IDS=customer_db,inventory_db
 
 - SELECT 不需要审批，Guard 通过后直接走只读执行通道。
 - 白名单中的非 BIRD 数据库可对 INSERT / UPDATE / DELETE 与普通表 CREATE / DROP / ALTER 发起审批；拒绝后直接结束。
-- 审批事件包含 db_id、SQL 和操作类型；批准后回到 Guard，重新校验 SQL，并确认审批记录仍绑定相同 SQL 与数据库。
+- 审批事件包含 approval_id、db_id、SQL 和操作类型；resume 必须回传 approval_id。批准后回到 Guard，重新校验 SQL，并确认审批记录仍绑定相同 SQL 与数据库。
 - BIRD 数据库始终只读；ATTACH / DETACH / PRAGMA / load_extension 等操作不能通过审批放行。
 - 没有 HTTP API 把中断事件交给浏览器，也没有审批查询、resume 路由或前端审批界面。
 
