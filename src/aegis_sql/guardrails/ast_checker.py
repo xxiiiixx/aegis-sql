@@ -87,7 +87,7 @@ def check_sql(
     if limit is not None and ast.args.get("limit") is None:
         ast = ast.limit(limit)
 
-    # 4. 表列存在性：只查“能确定归属”的列，避免把合法 SQL 误杀
+    # 4. 完整 Schema Catalog 校验：作用域解析由 SQLGlot 负责
     if schema:
         problem = _check_tables_and_columns(ast, schema)
         if problem:
