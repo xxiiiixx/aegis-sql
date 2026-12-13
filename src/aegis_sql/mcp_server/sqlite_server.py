@@ -21,7 +21,6 @@ from aegis_sql.dataset import (
     read_column_descriptions,
     sqlite_database_path,
 )
-
 from aegis_sql.guardrails.ast_checker import check_sql
 
 mcp = FastMCP("aegis-sql-sqlite")
