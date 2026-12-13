@@ -28,7 +28,7 @@ class AgentState(TypedDict, total=False):
     说明:
       ├─ messages 用 add_messages reducer（追加并按 id 去重）
       ├─ candidate_sqls 用 operator.add（多个 SQL Worker 并行写入需要归约合并）
-      └─ 其余字段为普通覆盖语义（后写的节点覆盖前值）
+      └─ 其余字段为普通覆盖语义（后写的节点覆盖前值）；schema_catalog 保存完整表列目录
     """
 
     messages: Annotated[list[AnyMessage], add_messages]
