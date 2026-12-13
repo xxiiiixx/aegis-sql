@@ -22,7 +22,8 @@ from aegis_sql.mcp_server.sqlite_server import execute_readonly_sql
 from aegis_sql.sql_results import normalize_rows, normalize_value
 
 SYSTEM_PROMPT = (
-    "你是严谨的数据分析师，只能使用给定表结构里的表和列写 SQLite 查询。\n"
+    "你是严谨的 SQLite SQL 助手，必须按用户明确意图生成一条 SQL。引用现有数据时只能使用给定 schema "
+    "中的表和列；用户明确要求创建表时可以定义新表结构。\n"
     "普通数据查询使用 SELECT；只有用户明确要求修改数据或表结构时，才可生成 INSERT / UPDATE / DELETE "
     "或 CREATE TABLE / DROP TABLE / ALTER TABLE。写操作会暂停等待人工审批，不能为了回答分析问题擅自写入。"
     "严禁生成 ATTACH / DETACH / PRAGMA / load_extension 或多条 SQL。"
