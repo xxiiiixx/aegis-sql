@@ -20,7 +20,7 @@
 按顺序逐项处理，每项独立测试、独立 PR。
 
 - [x] **Selector 的 eval_mode LIMIT 注入**：Builder 将 eval_mode 传给 Selector；使用哨兵区分未传 limit（采用生产默认值）与显式 None（关闭注入），保留 limit=0。回归测试覆盖评测、生产和显式参数行为。
-- [ ] **Selector 候选等价判断不完整**：_preview() 只取最多 200 行，且 _rows_equal() 只比较行数据；应比较列结构、完整性、截断状态与结果行数。无法证明完整等价时，不要跳过 LLM Judge。
+- [x] **Selector 候选等价判断不完整**：_preview() 保留列结构、返回行数、截断标记与执行错误；仅当两份完整结果的列结构、行数和数据一致，且排序语义一致时才跳过 LLM Judge。无 ORDER BY 按多重集合比较，有 ORDER BY 保留顺序；截断、失败或元数据未知时交给 Judge。
 - [ ] **空结果被当作执行失败**：route_after_execute() 把 row_count == 0 当失败；应以执行错误/ok 状态判断 SQL 是否执行成功，空结果应允许作为合法答案返回。
 - [x] **Schema 校验接入调用链**：Schema linker 将完整表列 Catalog 写入 AgentState；Selector 与 Guard 均传入 check_sql()。SQLGlot Scope Resolver 处理物理表、JOIN 别名、CTE、派生表和相关子查询，回归测试覆盖作用域与幻觉列。
 - [ ] **评测结果截断处理**：eval_runner.py 对预测结果计算 EX 时需检查 truncated；被截断的结果不能直接当作完整结果集参与准确率比较。
