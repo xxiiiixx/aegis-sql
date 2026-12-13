@@ -30,7 +30,7 @@
 ## P1：测试与安全闭环
 
 - [x] **HITL 安全语义**：SELECT 直接只读执行；INSERT / UPDATE / DELETE 与普通表 CREATE / DROP / ALTER 仅在 SQL_WRITE_ENABLED_DB_IDS 白名单中的非 BIRD 数据库进入审批；批准后回 Guard 复核 SQL 与 db_id，再由独立事务执行器执行。BIRD、ATTACH / DETACH / PRAGMA、临时表及未支持 DDL 始终拒绝。
-- [ ] **HITL 服务接入**：FastAPI 尚未实现。后续 API 必须绑定 task/thread、db_id 和待审 SQL；恢复后仍重新经过 Guard 与 SQLite Authorizer。
+- [ ] **HITL 服务接入**：FastAPI 尚未实现。后续 API 必须绑定 task/thread、db_id、待审 SQL 和 approval_id；恢复时只接受明确的批准/拒绝结果，禁止客户端直接更新图状态，并继续经过 Guard 与 SQLite Authorizer。
 - [ ] **集成测试分层**：将不依赖 BIRD / PostgreSQL 的纯单元测试从模块级 skipif 中拆出；为 PostgreSQL + pgvector 和 BIRD 数据分别建立独立集成测试任务。
 - [ ] **端到端图测试**：使用 Mock LLM 覆盖生成 → Guard → 执行 → Reflection → 成功，以及 interrupt → resume 的完整路径。
 
