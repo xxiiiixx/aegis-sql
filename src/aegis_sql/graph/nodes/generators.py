@@ -118,7 +118,11 @@ def make_selector(limit: int | None = None, llm: BaseChatModel | None = None):
         candidates = list(state.get("candidate_sqls") or [])
         checked: list[dict[str, Any]] = []
         for candidate in candidates:
-            result = check_sql(candidate.get("sql", ""), limit=sql_limit)
+            result = check_sql(
+                candidate.get("sql", ""),
+                schema=state.get("schema_catalog") or None,
+                limit=sql_limit,
+            )
             checked.append(
                 {
                     **candidate,
