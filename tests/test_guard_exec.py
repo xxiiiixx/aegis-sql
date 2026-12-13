@@ -331,22 +331,15 @@ async def test_graph_rejects_write_without_execution_when_hitl_denied(monkeypatc
 
 
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
-async def test_hitl_interrupt_and_reject_flow():
-    """高危 SQL 应挂起等待审批；拒绝后流程终止且不执行。"""
-    from langgraph.checkpoint.memory import MemorySaver
-    from langgraph.types import Command
-
-    llm = GenericFakeChatModel(
-        messages=iter([AIMessage(content="DELETE FROM schools"), AIMessage(content="DELETE FROM schools")])
+async def test_bird_write_is_rejected_without_hitl():
+    """BIRD 官方数据库始终只读；DELETE 不进入审批流程。"""
+    llm = GenericFakeChatModel(messages=iter([AIMessage(content="DELETE FROM schools")]))
+    graph = build_graph(llm=llm, enable_multi=False)
+    result = await graph.ainvoke(
+        new_state("california_schools", "delete everything")
     )
-    graph = build_graph(llm=llm, checkpointer=MemorySaver())
-    config = {"configurable": {"thread_id": "test-hitl"}}
 
-    first = await graph.ainvoke(new_state("california_schools", "delete everything"), config)
-    interrupts = first.get("__interrupt__") or []
-    assert interrupts, "应触发 interrupt 等待人工审批"
-    assert interrupts[0].value["type"] == "approve_sql"
-
-    resumed = await graph.ainvoke(Command(resume={"approved": False}), config)
-    assert resumed["hitl_approved"] is False
-    assert not (resumed.get("exec_result") or {}).get("ok")
+    assert not (result.get("__interrupt__") or [])
+    assert result["guardrail_passed"] is False
+    assert "BIRD 数据库始终只读" in result["exec_error"]
+    assert not (result.get("exec_result") or {}).get("ok")
