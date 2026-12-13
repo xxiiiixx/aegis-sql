@@ -374,7 +374,7 @@ async def test_hitl_approval_cannot_be_reused_after_sql_changes(monkeypatch):
     if resumed.get("__interrupt__"):
         assert resumed["__interrupt__"][0].value["sql"] == "DELETE FROM another_table"
     else:
-        assert resumed["hitl_approved"] is False
+        assert resumed.get("approved_sql") != resumed["selected_sql"]
 
 
 async def test_graph_rejects_write_without_execution_when_hitl_denied(monkeypatch):
