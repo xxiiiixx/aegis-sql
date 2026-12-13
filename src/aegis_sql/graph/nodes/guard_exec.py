@@ -101,7 +101,14 @@ def make_execute_node(max_rows: int = 100, timeout_sec: float = 5.0):
         db_id = state["db_id"]
         sql = state["selected_sql"]
         operation = state.get("sql_operation") or ""
-        if operation in {"INSERT", "UPDATE", "DELETE", "CREATE TABLE", "DROP TABLE", "ALTER TABLE"}:
+        if operation in {
+            "INSERT",
+            "UPDATE",
+            "DELETE",
+            "CREATE TABLE",
+            "DROP TABLE",
+            "ALTER TABLE",
+        }:
             approved = (
                 state.get("hitl_approved") is True
                 and state.get("approved_sql") == sql
