@@ -18,6 +18,7 @@ DATA_OK = Path("data/bird_mini_dev/minidev/MINIDEV/dev_tables.json").exists()
 
 async def test_full_schema_mode_does_not_build_rag_subgraph(monkeypatch):
     """G0 全库模式不应额外构造一个不会使用的 RAG 子图。"""
+
     def unexpected_build(**kwargs):
         raise AssertionError("RAG 子图不应在 use_rag=False 时构造")
 
