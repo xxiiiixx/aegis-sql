@@ -1,5 +1,7 @@
 """3.4 护栏 / 执行 / 自愈 / 路由的测试。"""
 
+from pathlib import Path
+
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
@@ -10,8 +12,6 @@ from aegis_sql.graph.edges import route_after_execute, route_after_guard
 from aegis_sql.graph.nodes.guard_exec import execute_node, guard_node
 from aegis_sql.graph.nodes.reflection import make_reflection_node
 from aegis_sql.graph.state import new_state
-
-from pathlib import Path
 
 DATA_OK = Path("data/bird_mini_dev/minidev/MINIDEV/dev_tables.json").exists()
 
