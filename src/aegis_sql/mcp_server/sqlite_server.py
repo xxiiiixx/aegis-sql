@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import os
 import sqlite3
 import time
 from functools import lru_cache
@@ -14,6 +13,7 @@ from pathlib import Path
 
 from fastmcp import FastMCP
 
+from aegis_sql.config import get_settings
 from aegis_sql.dataset import (
     foreign_keys_by_table,
     load_dev_tables,
@@ -62,11 +62,8 @@ def _readonly_authorizer(
 
 
 def _data_root() -> Path:
-    """返回 BIRD Mini-Dev 的 MINIDEV 目录。
-    输入: 无（读环境变量 AEGIS_DATA_DIR，默认 data/bird_mini_dev）
-    输出: 绝对路径
-    """
-    return minidev_root(os.environ.get("AEGIS_DATA_DIR", "data/bird_mini_dev"))
+    """返回由统一配置指定的 BIRD Mini-Dev MINIDEV 目录。"""
+    return minidev_root(get_settings().aegis_data_dir)
 
 
 def _db_path(db_id: str) -> Path:
