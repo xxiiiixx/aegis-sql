@@ -16,7 +16,6 @@ from aegis_sql.graph.subgraphs.schema_linking import (
 DATA_OK = Path("data/bird_mini_dev/minidev/MINIDEV/dev_tables.json").exists()
 
 
-
 async def test_full_schema_mode_does_not_build_rag_subgraph(monkeypatch):
     """G0 全库模式不应额外构造一个不会使用的 RAG 子图。"""
     def unexpected_build(**kwargs):
@@ -35,6 +34,7 @@ async def test_full_schema_mode_does_not_build_rag_subgraph(monkeypatch):
         "linked_schema": "schema for sample_db",
         "value_hints": {},
     }
+
 
 def _pg_up() -> bool:
     try:
