@@ -53,7 +53,7 @@ def test_approved_write_executes_dml_and_table_ddl_transactionally(
 ):
     """显式授权的数据库可执行 DML 与表 DDL，返回影响行数并提交事务。"""
     monkeypatch.setattr(sqlite_server, "_data_root", lambda: readonly_db.parents[2])
-    monkeypatch.setattr(sqlite_server, "_dev_tables", lambda: {})
+    monkeypatch.setattr(sqlite_server, "_dev_tables", dict)
     monkeypatch.setattr(sqlite_server, "is_write_enabled_database", lambda _db_id: True)
 
     inserted = sqlite_server.execute_approved_sql(
@@ -139,7 +139,7 @@ def test_approved_write_channel_still_denies_unsafe_or_unsupported_sql(
 ):
     """审批写入通道仍硬拒绝环境操作、临时表与未授权 DDL 类型。"""
     monkeypatch.setattr(sqlite_server, "_data_root", lambda: readonly_db.parents[2])
-    monkeypatch.setattr(sqlite_server, "_dev_tables", lambda: {})
+    monkeypatch.setattr(sqlite_server, "_dev_tables", dict)
     monkeypatch.setattr(sqlite_server, "is_write_enabled_database", lambda _db_id: True)
     result = sqlite_server.execute_approved_sql(
         "custom_db", sql, approved=True
@@ -173,7 +173,7 @@ def test_write_allowlist_rejects_symlink_outside_database_root(
         "get_settings",
         lambda: SimpleNamespace(sql_write_enabled_db_ids="custom_db"),
     )
-    monkeypatch.setattr(sqlite_server, "_dev_tables", lambda: {})
+    monkeypatch.setattr(sqlite_server, "_dev_tables", dict)
 
     assert sqlite_server.is_write_enabled_database("custom_db") is False
 
