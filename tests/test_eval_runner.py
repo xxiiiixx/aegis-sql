@@ -40,6 +40,58 @@ def test_ex_ignores_row_order_but_not_row_count():
     assert er.execution_accuracy([["a"]], [["a"], ["b"]]) is False
 
 
+def test_strict_ex_rejects_truncated_prediction():
+    """截断结果即使当前返回行相同，也不能算作 Strict EX 正确。"""
+    scores = er.score_execution(
+        {"ok": True, "rows": [[1]], "truncated": True},
+        [[1]],
+    )
+    assert scores == {"strict_ex": False, "complete_ex": None}
+
+
+def test_complete_prediction_is_counted_in_both_ex_metrics():
+    """明确标记未截断的成功结果，参与 Strict EX 与 Complete EX。"""
+    scores = er.score_execution(
+        {"ok": True, "rows": [], "truncated": False},
+        [],
+    )
+    assert scores == {"strict_ex": True, "complete_ex": True}
+
+
+def test_failed_prediction_does_not_match_empty_gold_result():
+    """预测 SQL 执行失败时，即使 Gold 也是空集，也不能误判为正确。"""
+    scores = er.score_execution(
+        {"ok": False, "rows": [], "error": "no such column: missing"},
+        [],
+    )
+    assert scores == {"strict_ex": False, "complete_ex": False}
+
+
+def test_successful_prediction_with_unknown_truncation_is_not_complete():
+    """执行成功但缺少 truncated 元数据时，不参与任何完整结果比较。"""
+    scores = er.score_execution({"ok": True, "rows": [[1]]}, [[1]])
+    assert scores == {"strict_ex": False, "complete_ex": None}
+
+
+def test_execution_metrics_use_explicit_denominators():
+    """Strict EX 保留全样本分母；Complete EX 排除截断与 Gold 执行失败样本。"""
+    metrics = er.execution_metrics(
+        [
+            {"ex": True, "complete_ex": True, "pred_truncated": False},
+            {"ex": False, "complete_ex": None, "pred_truncated": True},
+            {"ex": False, "complete_ex": False, "pred_truncated": None},
+            {"ex": False, "complete_ex": None, "pred_truncated": False},
+        ]
+    )
+    assert metrics == {
+        "strict_ex": 0.25,
+        "complete_ex": 0.5,
+        "complete_questions": 2,
+        "truncated_count": 1,
+        "truncation_rate": 0.25,
+    }
+
+
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 def test_run_gold_executes_and_reports_errors():
     rows, error = er.run_gold("california_schools", "SELECT COUNT(*) FROM schools")
