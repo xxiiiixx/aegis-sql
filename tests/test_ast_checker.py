@@ -91,7 +91,7 @@ def test_alias_shadowing_across_scopes_not_rejected():
     """同一别名在 CTE 内外复用（内层 frpm AS f、外层 CTE cards AS f）不得误杀。
     这是真实 BIRD 题（financial #234）踩到的场景，固化为回归测试。"""
     sql = (
-        "WITH own AS (SELECT s.CDSCode AS id, f.Enrollment FROM schools s "
+        "WITH own AS (SELECT s.CDSCode AS id, f.\"Enrollment (Ages 5-17)\" FROM schools s "
         "JOIN frpm f ON f.CDSCode = s.CDSCode), "
         "cards AS (SELECT CDSCode, CDSCode AS n FROM schools) "
         "SELECT f.n FROM own o LEFT JOIN cards f ON f.CDSCode = o.id"
