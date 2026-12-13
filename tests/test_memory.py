@@ -7,7 +7,7 @@ import socket
 
 import pytest
 
-import aegis_sql.memory as memory
+from aegis_sql import memory
 from aegis_sql.config import Settings, get_settings
 from aegis_sql.memory import build_index_config, open_memory
 
