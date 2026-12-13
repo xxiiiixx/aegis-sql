@@ -167,7 +167,17 @@ def make_selector(
 
 def _preview(db_id: str, sql: str, max_rows: int = 200) -> dict[str, Any]:
     """预执行候选 SQL，保留完整性元数据供 Selector 判断是否可比较。"""
-    result = execute_readonly_sql(db_id, sql, timeout_sec=5.0, max_rows=max_rows)
+    try:
+        result = execute_readonly_sql(db_id, sql, timeout_sec=5.0, max_rows=max_rows)
+    except Exception as exc:  # noqa: BLE001 - 预览失败应交给 Judge，而不是中断 Selector
+        return {
+            "ok": False,
+            "rows": None,
+            "columns": None,
+            "row_count": None,
+            "truncated": None,
+            "error": f"{type(exc).__name__}: {exc}",
+        }
     return {
         "ok": bool(result.get("ok")),
         "rows": result.get("rows"),
