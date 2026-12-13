@@ -89,6 +89,51 @@ def execution_accuracy(pred_rows: list[list[Any]], gold_rows: list[list[Any]]) -
     return normalize_rows(pred_rows) == normalize_rows(gold_rows)
 
 
+def score_execution(
+    pred_result: dict[str, Any], gold_rows: list[list[Any]] | None
+) -> dict[str, bool | None]:
+    """返回严格 EX 与完整结果 EX；截断或完整性未知的成功结果不参与 Complete EX。"""
+    pred_rows = pred_result.get("rows") or []
+    pred_ok = pred_result.get("ok") is True
+    pred_truncated = pred_result.get("truncated")
+
+    strict_ex = bool(
+        gold_rows is not None
+        and pred_ok
+        and pred_truncated is False
+        and execution_accuracy(pred_rows, gold_rows)
+    )
+
+    if gold_rows is None or pred_truncated is True:
+        complete_ex = None
+    elif pred_ok and pred_truncated is not False:
+        # 执行成功但缺少明确的完整性标记，不能作为完整结果参与比较。
+        complete_ex = None
+    else:
+        # 执行失败仍计为错误，避免 Complete EX 因 SQL 执行失败而虚高。
+        complete_ex = bool(pred_ok and execution_accuracy(pred_rows, gold_rows))
+
+    return {"strict_ex": strict_ex, "complete_ex": complete_ex}
+
+
+def execution_metrics(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """汇总严格 EX、完整结果 EX 与截断率。Gold 执行失败不进入 Complete EX 分母。"""
+    total = len(records)
+    complete_scores = [r["complete_ex"] for r in records if r["complete_ex"] is not None]
+    truncated_count = sum(r.get("pred_truncated") is True for r in records)
+    strict_ex = sum(bool(r["ex"]) for r in records) / total if total else 0.0
+
+    return {
+        "strict_ex": round(strict_ex, 4),
+        "complete_ex": (
+            round(sum(complete_scores) / len(complete_scores), 4) if complete_scores else None
+        ),
+        "complete_questions": len(complete_scores),
+        "truncated_count": truncated_count,
+        "truncation_rate": round(truncated_count / total, 4) if total else 0.0,
+    }
+
+
 def run_gold(db_id: str, sql: str) -> tuple[list[list[Any]] | None, str | None]:
     """在只读库上执行金标 SQL，返回 (行集, 错误)。"""
     import sqlite3
@@ -120,13 +165,17 @@ async def one_question(graph, row: dict, sem: asyncio.Semaphore) -> dict:
     pred_result = out.get("exec_result") or {}
     pred_rows = pred_result.get("rows") or []
     gold_rows, gold_error = run_gold(row["db_id"], row["SQL"])
+    scores = score_execution(pred_result, gold_rows)
 
     return {
         "question_id": row["question_id"],
         "db_id": row["db_id"],
         "difficulty": row.get("difficulty"),
         "pred_sql": out.get("selected_sql", ""),
-        "ex": bool(gold_rows is not None and execution_accuracy(pred_rows, gold_rows)),
+        # 保留 ex 字段，兼容现有报告消费者；它现在明确表示 Strict EX。
+        "ex": scores["strict_ex"],
+        "complete_ex": scores["complete_ex"],
+        "pred_truncated": pred_result.get("truncated"),
         "first_pass_ok": bool(pred_result.get("ok")) and (out.get("retry_count") or 0) == 0,
         "recovered": bool(pred_result.get("ok")) and (out.get("retry_count") or 0) > 0,
         "retry_count": out.get("retry_count") or 0,
@@ -181,11 +230,16 @@ async def main() -> None:
             # 每 25 题落一次盘，长跑中途可看进度
             if done % 25 == 0 or done == len(tasks):
                 done_ex = sum(1 for r in records if r["ex"])
+                progress_metrics = execution_metrics(records)
                 partial_path.write_text(
                     json.dumps(
                         {
                             "progress": f"{done}/{len(tasks)}",
                             "ex_so_far": round(done_ex / done, 4),
+                            "strict_ex_so_far": progress_metrics["strict_ex"],
+                            "complete_ex_so_far": progress_metrics["complete_ex"],
+                            "complete_questions_so_far": progress_metrics["complete_questions"],
+                            "truncated_so_far": progress_metrics["truncated_count"],
                             "elapsed_sec": round(time.time() - started, 1),
                             "records": records,
                         },
@@ -197,9 +251,12 @@ async def main() -> None:
     elapsed = time.time() - started
     total = len(records)
     retried = sum(1 for r in records if r["retry_count"] > 0)
+    metrics = execution_metrics(records)
     summary = {
         "questions": total,
-        "ex": round(sum(r["ex"] for r in records) / total, 4),
+        # ex 是历史字段，保留为 Strict EX 的向后兼容别名。
+        "ex": metrics["strict_ex"],
+        **metrics,
         "first_pass_ok": round(sum(r["first_pass_ok"] for r in records) / total, 4),
         "srr": round(sum(1 for r in records if r["recovered"]) / max(retried, 1), 4),
         "avg_tokens": round(sum(r["tokens"] for r in records) / total, 1),
