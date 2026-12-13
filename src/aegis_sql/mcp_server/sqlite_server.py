@@ -142,7 +142,10 @@ def _approved_write_authorizer(
       └─ 5. ATTACH / DETACH / PRAGMA / load_extension 等始终拒绝
     """
     if action in _READONLY_SQLITE_ACTIONS:
-        if action == sqlite3.SQLITE_FUNCTION and (arg2 or "").casefold() == "load_extension":
+        if (
+            action == sqlite3.SQLITE_FUNCTION
+            and (arg2 or "").casefold() == "load_extension"
+        ):
             return sqlite3.SQLITE_DENY
         return sqlite3.SQLITE_OK
 
@@ -384,7 +387,10 @@ def execute_approved_sql(
 
     conn: sqlite3.Connection | None = None
     try:
-        db_file = _db_path(db_id)
+        db_file = _db_path(db_id).resolve()
+        database_root = (_data_root() / "dev_databases").resolve()
+        if not db_file.is_relative_to(database_root) or db_id in _dev_tables():
+            return failed("数据库路径不在授权范围内或属于 BIRD 只读数据集")
         conn = sqlite3.connect(f"file:{db_file}?mode=rw", uri=True)
         deadline = started + timeout_sec
         conn.set_authorizer(_approved_write_authorizer)
@@ -416,9 +422,12 @@ def execute_approved_sql(
             "truncated": truncated,
             "elapsed_ms": round((time.monotonic() - started) * 1000, 1),
         }
-    except sqlite3.Error as exc:
+    except (sqlite3.Error, OSError, ValueError) as exc:
         if conn is not None:
-            conn.rollback()
+            try:
+                conn.rollback()
+            except sqlite3.Error:
+                pass
         return failed(f"{type(exc).__name__}: {exc}")
     finally:
         if conn is not None:
