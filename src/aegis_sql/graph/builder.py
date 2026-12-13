@@ -99,7 +99,7 @@ def build_graph(
             lambda state: route_after_guard(state, eval_mode=eval_mode),
             ["execute", "hitl", END],
         )
-        graph.add_conditional_edges("hitl", route_after_hitl, ["execute", END])
+        graph.add_conditional_edges("hitl", route_after_hitl, ["guard", END])
         graph.add_conditional_edges(
             "execute",
             lambda state: route_after_execute(state, max_retry=None if enable_selfheal else 0),
@@ -113,5 +113,5 @@ def build_graph(
         # 未配置模型时图只做检索与喂表，便于离线测试
         graph.add_edge("schema_link", END)
 
-    # 批跑模式下高危 SQL 由路由直接终止，不进入 HITL interrupt。
+    # 批跑模式不允许写操作；交互模式的审批恢复后必须重新经过 Guard。
     return graph.compile(checkpointer=checkpointer, store=store)
