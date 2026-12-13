@@ -17,6 +17,12 @@ from pathlib import Path
 from rank_bm25 import BM25Okapi
 
 from aegis_sql.config import get_settings
+from aegis_sql.dataset import (
+    minidev_root,
+    read_column_descriptions,
+    read_text_with_fallback,
+    sqlite_database_path,
+)
 
 TOKEN_RE = re.compile(r"[a-z0-9_]+")
 SAMPLE_CAP = 2000          # 每列最多扫多少行做去重采样
@@ -45,7 +51,7 @@ class IndexStats:
 
 def data_root() -> Path:
     """BIRD 数据根目录（与 MCP Server 共用同一套路径推导）。"""
-    return Path(get_settings().aegis_data_dir).resolve() / "minidev" / "MINIDEV"
+    return minidev_root(get_settings().aegis_data_dir)
 
 
 def cache_dir() -> Path:
@@ -64,35 +70,14 @@ def tokenize(text: str) -> list[str]:
 
 
 def _read_text_with_fallback(path: Path) -> str:
-    """按 UTF-8-BOM → CP1252 → Latin-1 顺序解码，兼容 BIRD 里编码不干净的 CSV。
-    输入: 文件路径
-    输出: 解码后的文本（永不抛 UnicodeDecodeError）
-    """
-    raw = path.read_bytes()
-    for encoding in ("utf-8-sig", "cp1252", "latin-1"):
-        try:
-            return raw.decode(encoding)
-        except UnicodeDecodeError:
-            continue
-    return raw.decode("utf-8", errors="replace")
+    """兼容旧测试与调用方；实际解码逻辑集中在 dataset 模块。"""
+    return read_text_with_fallback(path)
 
 
 def _column_descriptions(db_id: str, table: str) -> dict[str, str]:
-    """读 database_description/<table>.csv 的人工列说明（与 MCP Server 同源）。"""
+    """读 database_description/<table>.csv 的人工列说明。"""
     path = data_root() / "dev_databases" / db_id / "database_description" / f"{table}.csv"
-    if not path.is_file():
-        return {}
-    import csv
-    import io
-
-    # BIRD 的部分 CSV 混了 Windows-1252 字节（如 0x95），必须先解码再交给 csv 解析
-    text = _read_text_with_fallback(path)
-    rows = list(csv.DictReader(io.StringIO(text)))
-    return {
-        (r.get("original_column_name") or "").strip(): (r.get("column_description") or "").strip()
-        for r in rows
-        if (r.get("original_column_name") or "").strip()
-    }
+    return read_column_descriptions(path)
 
 
 def _text_columns(conn: sqlite3.Connection, table: str) -> list[str]:
@@ -190,9 +175,7 @@ def build_index(db_id: str, force: bool = False) -> IndexStats:
             elapsed_ms=round((time.monotonic() - started) * 1000, 1),
         )
 
-    db_file = data_root() / "dev_databases" / db_id / f"{db_id}.sqlite"
-    if not db_file.is_file():
-        raise ValueError(f"未知 db_id: {db_id}")
+    db_file = sqlite_database_path(data_root(), db_id)
 
     conn = sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)
     try:

@@ -26,6 +26,9 @@ from aegis_sql.graph.builder import build_graph
 from aegis_sql.graph.state import new_state
 from aegis_sql.memory import open_memory
 from aegis_sql.rag.indexer import data_root
+from aegis_sql.sql_results import normalize_rows, normalize_value
+
+__all__ = ["normalize_rows", "normalize_value"]
 
 QUESTIONS = pathlib.Path("data/bird_mini_dev/mini_dev_sqlite_2026.jsonl")
 
@@ -79,19 +82,6 @@ class TokenCounter(AsyncCallbackHandler):
                     self.prompt_tokens += meta.get("input_tokens", 0)
                     self.completion_tokens += meta.get("output_tokens", 0)
                     return
-
-
-def normalize_value(value: Any) -> Any:
-    """把结果值归一化，避免浮点末位差异造成误判。"""
-    if isinstance(value, float):
-        return round(value, 4)
-    return value
-
-
-def normalize_rows(rows: list[list[Any]]) -> list[list[Any]]:
-    """行归一化 + 排序（无 ORDER BY 时按无序比较，DESIGN 的约定）。"""
-    normalized = [[normalize_value(v) for v in row] for row in rows]
-    return sorted(normalized, key=lambda row: repr(row))
 
 
 def execution_accuracy(pred_rows: list[list[Any]], gold_rows: list[list[Any]]) -> bool:

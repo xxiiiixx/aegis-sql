@@ -6,11 +6,7 @@
 
 from __future__ import annotations
 
-import csv
-import io
-import json
 import os
-import re
 import sqlite3
 import time
 from functools import lru_cache
@@ -18,9 +14,15 @@ from pathlib import Path
 
 from fastmcp import FastMCP
 
-mcp = FastMCP("aegis-sql-sqlite")
+from aegis_sql.dataset import (
+    foreign_keys_by_table,
+    load_dev_tables,
+    minidev_root,
+    read_column_descriptions,
+    sqlite_database_path,
+)
 
-DB_ID_RE = re.compile(r"^[a-z0-9_]+$")
+mcp = FastMCP("aegis-sql-sqlite")
 DEFAULT_MAX_ROWS = 100
 
 # SQLite 只读查询所需的最小操作集合；其他操作默认拒绝。
@@ -64,8 +66,7 @@ def _data_root() -> Path:
     输入: 无（读环境变量 AEGIS_DATA_DIR，默认 data/bird_mini_dev）
     输出: 绝对路径
     """
-    base = Path(os.environ.get("AEGIS_DATA_DIR", "data/bird_mini_dev"))
-    return base.resolve() / "minidev" / "MINIDEV"
+    return minidev_root(os.environ.get("AEGIS_DATA_DIR", "data/bird_mini_dev"))
 
 
 def _db_path(db_id: str) -> Path:
@@ -76,12 +77,7 @@ def _db_path(db_id: str) -> Path:
       ├─ 1. db_id 只允许小写字母/数字/下划线
       └─ 2. 文件必须真实存在于 dev_databases/<db_id>/
     """
-    if not DB_ID_RE.match(db_id or ""):
-        raise ValueError(f"非法 db_id: {db_id!r}")
-    path = _data_root() / "dev_databases" / db_id / f"{db_id}.sqlite"
-    if not path.is_file():
-        raise ValueError(f"未知 db_id: {db_id}")
-    return path
+    return sqlite_database_path(_data_root(), db_id)
 
 
 def _connect(db_id: str) -> sqlite3.Connection:
@@ -97,36 +93,14 @@ def _quote(name: str) -> str:
 @lru_cache(maxsize=1)
 def _dev_tables() -> dict[str, dict]:
     """加载 dev_tables.json，作为官方 schema 元数据（含外键关系）。"""
-    raw = json.loads((_data_root() / "dev_tables.json").read_text())
-    return {item["db_id"]: item for item in raw}
+    return load_dev_tables(_data_root())
 
 
 @lru_cache(maxsize=256)
 def _column_descriptions(db_id: str, table: str) -> dict[str, str]:
-    """读取 database_description/<table>.csv 里的人工列说明。
-    输入: db_id, table
-    输出: {列名: 说明}；文件不存在时返回空字典
-    """
+    """读取 database_description/<table>.csv 里的人工列说明。"""
     path = _data_root() / "dev_databases" / db_id / "database_description" / f"{table}.csv"
-    if not path.is_file():
-        return {}
-    # 部分 CSV 混有 Windows-1252 字节，解码失败时逐级回退，避免整个工具调用炸掉
-    raw = path.read_bytes()
-    text = None
-    for encoding in ("utf-8-sig", "cp1252", "latin-1"):
-        try:
-            text = raw.decode(encoding)
-            break
-        except UnicodeDecodeError:
-            continue
-    if text is None:
-        text = raw.decode("utf-8", errors="replace")
-    rows = list(csv.DictReader(io.StringIO(text)))
-    return {
-        (row.get("original_column_name") or "").strip(): (row.get("column_description") or "").strip()
-        for row in rows
-        if (row.get("original_column_name") or "").strip()
-    }
+    return read_column_descriptions(path)
 
 
 def get_database_schema(db_id: str, tables: list[str] | None = None) -> dict:
@@ -181,29 +155,8 @@ def _foreign_keys_from_sqlite(conn: sqlite3.Connection, table: str) -> list[dict
 
 
 def _foreign_keys_from_dev_tables(db_id: str) -> dict[str, list[dict]]:
-    """把 dev_tables.json 的列索引型外键翻译成 {表: [{from,to}]}。
-    输入: db_id
-    输出: {表名: [{"from": "表.列", "to": "表.列"}]}
-    """
-    meta = _dev_tables().get(db_id)
-    if not meta:
-        return {}
-    table_names: list[str] = meta["table_names_original"]
-    columns: list[list] = meta["column_names_original"]
-
-    def resolve(col_index: int) -> str | None:
-        table_index, col_name = columns[col_index]
-        if table_index < 0 or not col_name:
-            return None
-        return f"{table_names[table_index]}.{col_name}"
-
-    mapping: dict[str, list[dict]] = {}
-    for from_idx, to_idx in meta.get("foreign_keys", []):
-        src, dst = resolve(from_idx), resolve(to_idx)
-        if not src or not dst:
-            continue
-        mapping.setdefault(src.split(".")[0], []).append({"from": src, "to": dst})
-    return mapping
+    """把 dev_tables.json 的列索引型外键翻译成 {表: [{from,to}]}。"""
+    return foreign_keys_by_table(_dev_tables().get(db_id))
 
 
 def sample_table_values(
