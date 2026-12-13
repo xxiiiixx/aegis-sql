@@ -105,6 +105,23 @@ def test_approved_write_types_are_classified_without_limit_injection(sql, operat
     assert "LIMIT" not in result.safe_sql.upper()
 
 
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "INSERT INTO sqlite_master (name) VALUES ('x')",
+        "UPDATE sqlite_master SET name = 'x'",
+        "DELETE FROM sqlite_master",
+        "DROP TABLE sqlite_sequence",
+        "ALTER TABLE sqlite_schema ADD COLUMN injected TEXT",
+    ],
+)
+def test_internal_sqlite_schema_tables_cannot_be_approved_for_writes(sql):
+    """sqlite_* 系统表不能进入人工审批写入通道。"""
+    result = check_sql(sql, allow_writes=True)
+    assert result.ok is False
+    assert result.requires_approval is False
+
+
 def test_write_target_table_and_columns_are_checked():
     """审批前仍检查目标表与显式目标列，避免把明显错误的 SQL 交给用户。"""
     unknown_table = check_sql(
