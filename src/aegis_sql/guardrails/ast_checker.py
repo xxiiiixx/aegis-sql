@@ -43,7 +43,8 @@ def _write_operation(ast: exp.Expression) -> str | None:
             or normalized_sql.startswith(("CREATE TEMP TABLE", "CREATE TEMPORARY TABLE"))
             or (isinstance(target, exp.Table) and (target.db or "").casefold() == "temp")
         )
-        if str(ast.args.get("kind", "")).upper() == "TABLE" and not is_temp:
+        is_virtual = normalized_sql.startswith("CREATE VIRTUAL TABLE")
+        if str(ast.args.get("kind", "")).upper() == "TABLE" and not is_temp and not is_virtual:
             operation = "CREATE TABLE"
     elif isinstance(ast, exp.Drop):
         if str(ast.args.get("kind", "")).upper() == "TABLE":
