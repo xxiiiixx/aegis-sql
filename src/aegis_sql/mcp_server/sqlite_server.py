@@ -22,6 +22,8 @@ from aegis_sql.dataset import (
     sqlite_database_path,
 )
 
+from aegis_sql.guardrails.ast_checker import check_sql
+
 mcp = FastMCP("aegis-sql-sqlite")
 DEFAULT_MAX_ROWS = 100
 MAX_ALLOWED_ROWS = 10_000
@@ -63,6 +65,18 @@ def _readonly_authorizer(
     return sqlite3.SQLITE_OK
 
 
+_APPROVED_WRITE_SQLITE_ACTIONS = frozenset(
+    {
+        sqlite3.SQLITE_INSERT,
+        sqlite3.SQLITE_UPDATE,
+        sqlite3.SQLITE_DELETE,
+        sqlite3.SQLITE_CREATE_TABLE,
+        sqlite3.SQLITE_DROP_TABLE,
+        sqlite3.SQLITE_ALTER_TABLE,
+    }
+)
+
+
 def _data_root() -> Path:
     """返回由统一配置指定的 BIRD Mini-Dev MINIDEV 目录。"""
     return minidev_root(get_settings().aegis_data_dir)
@@ -82,6 +96,69 @@ def _db_path(db_id: str) -> Path:
 def _connect(db_id: str) -> sqlite3.Connection:
     """以严格只读方式打开数据库。"""
     return sqlite3.connect(f"file:{_db_path(db_id)}?mode=ro", uri=True)
+
+
+def is_write_enabled_database(db_id: str) -> bool:
+    """判断数据库是否被显式授权写入；BIRD 官方库无论配置如何都保持只读。
+    输入: db_id（数据库标识）
+    输出: 是否允许进入人工审批后的写入执行通道
+    步骤:
+      ├─ 1. db_id 必须出现在 SQL_WRITE_ENABLED_DB_IDS 白名单
+      ├─ 2. 数据库文件必须位于配置的数据目录且真实存在
+      ├─ 3. dev_tables.json 中的 BIRD 数据库一律拒绝写入
+      └─ 4. 元数据或路径校验失败时默认拒绝
+    """
+    settings = get_settings()
+    configured = getattr(settings, "sql_write_enabled_db_ids", "")
+    allowed = {item.strip() for item in configured.split(",") if item.strip()}
+    if db_id not in allowed:
+        return False
+
+    try:
+        _db_path(db_id)
+        return db_id not in _dev_tables()
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def _approved_write_authorizer(
+    action: int,
+    arg1: str | None,
+    _arg2: str | None,
+    database: str | None,
+    _source: str | None,
+) -> int:
+    """审批写入通道只允许主库的 DML / 表 DDL，其余 SQLite 能力仍然拒绝。
+    输入: SQLite authorizer 回调参数
+    输出: SQLITE_OK 或 SQLITE_DENY
+    步骤:
+      ├─ 1. 保留 SELECT、READ、函数和递归 CTE 的读取权限
+      ├─ 2. 仅允许 INSERT / UPDATE / DELETE 与 CREATE / DROP / ALTER TABLE
+      ├─ 3. 仅允许 main 数据库，临时表、虚拟表和其他 schema 均拒绝
+      ├─ 4. 允许执行器自身的 BEGIN / COMMIT / ROLLBACK
+      └─ 5. ATTACH / DETACH / PRAGMA / load_extension 等始终拒绝
+    """
+    if action in _READONLY_SQLITE_ACTIONS:
+        if action == sqlite3.SQLITE_FUNCTION and (arg1 or "").casefold() == "load_extension":
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    if action in _APPROVED_WRITE_SQLITE_ACTIONS:
+        target_database = arg1 if action == sqlite3.SQLITE_ALTER_TABLE else database
+        return (
+            sqlite3.SQLITE_OK
+            if (target_database or "").casefold() == "main"
+            else sqlite3.SQLITE_DENY
+        )
+
+    if action == sqlite3.SQLITE_TRANSACTION and (arg1 or "").upper() in {
+        "BEGIN",
+        "COMMIT",
+        "ROLLBACK",
+    }:
+        return sqlite3.SQLITE_OK
+
+    return sqlite3.SQLITE_DENY
 
 
 def _quote(name: str) -> str:
@@ -258,6 +335,91 @@ def execute_readonly_sql(
         }
     finally:
         conn.close()
+
+
+def execute_approved_sql(
+    db_id: str,
+    sql: str,
+    *,
+    approved: bool,
+    timeout_sec: float = 5.0,
+    max_rows: int = DEFAULT_MAX_ROWS,
+) -> dict:
+    """在显式授权的非 BIRD 数据库中执行已审批的 DML / 表 DDL。
+    输入: db_id, sql, approved（必须为布尔 True）, timeout_sec, max_rows
+    输出: {ok, operation, affected_rows, columns, rows, row_count, truncated} 或错误
+    步骤:
+      ├─ 1. 要求调用方明确传入 approved=True，并复核写操作类型
+      ├─ 2. 检查数据库写入白名单；BIRD dev_tables.json 中的库始终拒绝
+      ├─ 3. 以 mode=rw 打开现有数据库，安装最小写权限 Authorizer
+      ├─ 4. 在 BEGIN IMMEDIATE 事务中执行，失败时回滚
+      └─ 5. 限时执行并限制返回行数，MCP 只读工具不暴露此入口
+    """
+    started = time.monotonic()
+
+    def failed(message: str) -> dict:
+        return {
+            "ok": False,
+            "error": message,
+            "elapsed_ms": round((time.monotonic() - started) * 1000, 1),
+        }
+
+    if approved is not True:
+        return failed("写操作未获得明确审批")
+    if not is_write_enabled_database(db_id):
+        return failed(f"数据库未启用写入权限或属于 BIRD 只读数据集: {db_id}")
+    if (
+        isinstance(max_rows, bool)
+        or not isinstance(max_rows, int)
+        or not 1 <= max_rows <= MAX_ALLOWED_ROWS
+    ):
+        return failed(f"max_rows must be between 1 and {MAX_ALLOWED_ROWS}")
+
+    checked = check_sql(sql, limit=None, allow_writes=True)
+    if not checked.ok or not checked.requires_approval:
+        return failed(checked.reason or "只允许执行经过审批的 DML / 表 DDL")
+
+    conn: sqlite3.Connection | None = None
+    try:
+        db_file = _db_path(db_id)
+        conn = sqlite3.connect(f"file:{db_file}?mode=rw", uri=True)
+        deadline = started + timeout_sec
+        conn.set_authorizer(_approved_write_authorizer)
+        conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 1000)
+        conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.execute(checked.safe_sql or sql)
+
+        columns = [description[0] for description in cursor.description or []]
+        rows: list[list] = []
+        truncated = False
+        if columns:
+            # RETURNING 结果可能很多；只保留上限内数据，但要读完游标才能安全提交事务。
+            while batch := cursor.fetchmany(256):
+                for row in batch:
+                    if len(rows) < max_rows:
+                        rows.append([_json_safe(value) for value in row])
+                    else:
+                        truncated = True
+
+        affected_rows = cursor.rowcount if cursor.rowcount >= 0 else None
+        conn.commit()
+        return {
+            "ok": True,
+            "operation": checked.operation,
+            "affected_rows": affected_rows,
+            "columns": columns,
+            "rows": rows,
+            "row_count": len(rows),
+            "truncated": truncated,
+            "elapsed_ms": round((time.monotonic() - started) * 1000, 1),
+        }
+    except sqlite3.Error as exc:
+        if conn is not None:
+            conn.rollback()
+        return failed(f"{type(exc).__name__}: {exc}")
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 # 注册为 MCP 工具：函数本身保持可调用（单测可直接调用），同时暴露给 MCP 客户端
