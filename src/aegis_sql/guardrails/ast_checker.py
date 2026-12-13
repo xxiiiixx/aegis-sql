@@ -114,9 +114,8 @@ def _check_tables_and_columns(ast: exp.Expression, schema: dict[str, set[str]]) 
     """
     known = {name.lower(): {c.lower() for c in cols} for name, cols in schema.items()}
 
-    cte_names = {
-        cte.alias_or_name.lower() for cte in ast.find_all(exp.CTE) if cte.alias_or_name
-    }
+    ctes = list(ast.find_all(exp.CTE))
+    cte_names = {cte.alias_or_name.lower() for cte in ctes if cte.alias_or_name}
     # 一次遍历同时处理 CTE 别名和真实表，避免重复扫描 AST。
     # CTE 引用也可能起别名（如外层 FROM cards96 c），该别名会遮蔽真实表别名。
     # 同一别名可能跨 CTE 作用域复用，因此映射保留为集合；有歧义时不做列归属判断。
@@ -149,7 +148,7 @@ def _check_tables_and_columns(ast: exp.Expression, schema: dict[str, set[str]]) 
     derived_names = {
         (a.alias or "").lower() for a in ast.find_all(exp.Alias) if a.alias
     }
-    for cte in ast.find_all(exp.CTE):
+    for cte in ctes:
         for name in cte.alias_column_names or []:
             derived_names.add(name.lower())
     allowed_unqualified = all_columns | derived_names
