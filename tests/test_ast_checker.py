@@ -76,10 +76,66 @@ def test_hallucinated_column_rejected():
 
 
 def test_delete_marked_high_risk():
-    """写操作必须拒绝并标记高危。"""
+    """默认只读模式仍拒绝写操作，并明确标记需要审批。"""
     result = check_sql("DELETE FROM schools")
     assert result.ok is False
     assert result.is_high_risk is True
+    assert result.requires_approval is True
+    assert result.operation == "DELETE"
+
+
+@pytest.mark.parametrize(
+    ("sql", "operation"),
+    [
+        ("INSERT INTO schools (School) VALUES ('New School')", "INSERT"),
+        ("UPDATE schools SET School = 'Updated'", "UPDATE"),
+        ("DELETE FROM schools", "DELETE"),
+        ("CREATE TABLE new_schools (id INTEGER)", "CREATE TABLE"),
+        ("DROP TABLE schools", "DROP TABLE"),
+        ("ALTER TABLE schools ADD COLUMN notes TEXT", "ALTER TABLE"),
+    ],
+)
+def test_approved_write_types_are_classified_without_limit_injection(sql, operation):
+    """DML 与普通表 DDL 可被识别为审批操作，但不会被改写或自动执行。"""
+    result = check_sql(sql, schema=SCHEMA, limit=100, allow_writes=True)
+    assert result.ok is True
+    assert result.requires_approval is True
+    assert result.operation == operation
+    assert result.safe_sql
+    assert "LIMIT" not in result.safe_sql.upper()
+
+
+def test_write_target_table_and_columns_are_checked():
+    """审批前仍检查目标表与显式目标列，避免把明显错误的 SQL 交给用户。"""
+    unknown_table = check_sql(
+        "DELETE FROM imaginary_table", schema=SCHEMA, allow_writes=True
+    )
+    unknown_column = check_sql(
+        "UPDATE schools SET imaginary_column = 'x'",
+        schema=SCHEMA,
+        allow_writes=True,
+    )
+    assert unknown_table.ok is False
+    assert "未知表" in unknown_table.reason
+    assert unknown_column.ok is False
+    assert "未知列" in unknown_column.reason
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "ATTACH DATABASE ':memory:' AS extra",
+        "DETACH DATABASE main",
+        "PRAGMA query_only = OFF",
+        "CREATE TEMP TABLE temporary_data (id INTEGER)",
+        "CREATE INDEX schools_idx ON schools (School)",
+    ],
+)
+def test_environment_and_unsupported_ddl_remain_forbidden(sql):
+    """审批不放行数据库环境操作、临时表或未授权的其他 DDL。"""
+    result = check_sql(sql, allow_writes=True)
+    assert result.ok is False
+    assert result.requires_approval is False
 
 
 def test_pragma_rejected_as_high_risk():
