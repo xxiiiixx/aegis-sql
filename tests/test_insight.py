@@ -1,5 +1,7 @@
 """3.5 洞察节点与 ECharts 配置的测试。"""
 
+from pathlib import Path
+
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
@@ -7,8 +9,6 @@ from langchain_core.messages import AIMessage
 from aegis_sql.graph.builder import build_graph
 from aegis_sql.graph.nodes.insight import build_echarts_option, make_insight_node
 from aegis_sql.graph.state import new_state
-
-from pathlib import Path
 
 DATA_OK = Path("data/bird_mini_dev/minidev/MINIDEV/dev_tables.json").exists()
 
