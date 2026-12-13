@@ -9,12 +9,12 @@ from langchain_core.messages import AIMessage
 
 from aegis_sql.graph.builder import build_graph
 from aegis_sql.graph.nodes.generators import (
+    _preview,
     STRATEGIES,
     build_worker_prompt,
     extract_sql,
     fanout_sql_workers,
     make_selector,
-    _preview,
 )
 from aegis_sql.graph.state import new_state
 
@@ -385,6 +385,20 @@ async def test_selector_calls_judge_when_only_one_query_has_order_by(monkeypatch
         _preview_result([[1], [2]]),
     )
     assert llm.calls == 1
+
+
+async def test_selector_skips_judge_for_complete_ordered_equal_results(monkeypatch):
+    """两条有 ORDER BY 的 SQL 产生相同有序完整结果时，可以跳过 Judge。"""
+    sql_a = "SELECT 1 AS value UNION ALL SELECT 2 AS value ORDER BY value ASC"
+    sql_b = "SELECT 2 AS value UNION ALL SELECT 1 AS value ORDER BY value ASC"
+    _, llm = await _select_with_previews(
+        monkeypatch,
+        sql_a,
+        sql_b,
+        _preview_result([[1], [2]]),
+        _preview_result([[1], [2]]),
+    )
+    assert llm.calls == 0
 
 
 async def test_selector_skips_judge_for_complete_unordered_equal_results(monkeypatch):
