@@ -65,6 +65,15 @@ def make_insight_node(llm: BaseChatModel):
 
     async def insight(state: AgentState) -> dict:
         result = state.get("exec_result") or {}
+        operation = state.get("sql_operation") or "SELECT"
+        if operation != "SELECT":
+            affected = result.get("affected_rows")
+            detail = f"，影响 {affected} 行" if affected is not None else ""
+            return {
+                "insight_summary": f"已批准并成功执行 {operation}{detail}。",
+                "echarts_option": None,
+            }
+
         response = await llm.ainvoke(
             [SystemMessage(content=INSIGHT_PROMPT), HumanMessage(content=build_insight_prompt(state))]
         )
