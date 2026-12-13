@@ -24,13 +24,13 @@ flowchart TD
     Retrieval --> Workers["Send 并行 SQL Workers"]
     Workers --> Selector["Selector"]
     Selector --> Guard["SQLGlot AST Guard"]
-    Guard -->|SELECT 通过| ReadExecute["SQLite mode=ro + Authorizer"]
+    Guard -->|SELECT 通过| Execute["SELECT mode=ro / 审批写入 mode=rw"]
     Guard -->|授权库写操作| HITL["LangGraph interrupt"]
     HITL -->|批准| Guard
     HITL -->|拒绝| End["结束"]
-    Guard -->|审批绑定复核通过| WriteExecute["SQLite mode=rw + transaction"]
+    Guard -->|审批绑定复核通过| Execute
     Guard -->|危险 / 未授权| End
-    Execute -->|错误 / 当前实现中的空结果| Reflect["Reflection"]
+    Execute -->|执行错误| Reflect["Reflection"]
     Reflect --> Guard
     Execute -->|成功且非空| Insight["Insight + 可选 ECharts 配置"]
     Insight --> End
