@@ -63,7 +63,6 @@ def _foreign_key_adjacency(db_id: str) -> dict[str, set[str]]:
     """
     meta = load_dev_tables(data_root()).get(db_id)
     return foreign_key_adjacency(meta)
-    return adjacency
 
 
 def expand_foreign_keys(
