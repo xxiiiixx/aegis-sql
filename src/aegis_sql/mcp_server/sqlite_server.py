@@ -124,7 +124,7 @@ def is_write_enabled_database(db_id: str) -> bool:
 def _approved_write_authorizer(
     action: int,
     arg1: str | None,
-    _arg2: str | None,
+    arg2: str | None,
     database: str | None,
     _source: str | None,
 ) -> int:
@@ -139,7 +139,7 @@ def _approved_write_authorizer(
       └─ 5. ATTACH / DETACH / PRAGMA / load_extension 等始终拒绝
     """
     if action in _READONLY_SQLITE_ACTIONS:
-        if action == sqlite3.SQLITE_FUNCTION and (arg1 or "").casefold() == "load_extension":
+        if action == sqlite3.SQLITE_FUNCTION and (arg2 or "").casefold() == "load_extension":
             return sqlite3.SQLITE_DENY
         return sqlite3.SQLITE_OK
 
