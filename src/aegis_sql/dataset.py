@@ -89,11 +89,10 @@ def foreign_keys_by_table(meta: dict | None) -> dict[str, list[dict]]:
     for source_table, source_column, target_table, target_column in _foreign_key_endpoints(meta):
         if not source_table or not source_column or not target_table or not target_column:
             continue
-        mapping.setdefault(source_table, []).append(
-            {
-                "from": f"{source_table}.{source_column}",
-                "to": f"{target_table}.{target_column}",
-            }
+        source = f"{source_table}.{source_column}"
+        target = f"{target_table}.{target_column}"
+        mapping.setdefault(source.split(".")[0], []).append(
+            {"from": source, "to": target}
         )
     return mapping
 
