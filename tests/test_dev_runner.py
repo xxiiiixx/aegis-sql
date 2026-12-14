@@ -10,7 +10,7 @@ from unittest.mock import Mock
 
 import pytest
 
-import scripts.dev as dev
+from scripts import dev
 
 
 def test_build_services_uses_repository_root(tmp_path: Path) -> None:
