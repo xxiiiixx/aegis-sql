@@ -8,13 +8,13 @@
 - [x] SQLite FastMCP 工具：Schema、Value 采样、只读 SQL 执行
 - [x] Schema / Value RAG：BM25、FTS5、RRF、外键扩展、可选 pgvector
 - [x] LangGraph：SQL Worker、Selector、Guard、Reflection、Insight
-- [x] 图内 HITL interrupt() / Command(resume=...) 原语（尚无 Web 审批 API）
+- [x] 图内 HITL `interrupt()` / `Command(resume=...)` 原语；FastAPI 审批 / 恢复 API 已接入
 - [x] PostgreSQL Checkpointer / Store 生命周期封装
-- [x] FastAPI 应用工厂、lifespan、共享 Graph / Memory 初始化与 GET /health
+- [x] FastAPI 应用工厂、lifespan、共享 Graph / Memory 初始化，以及健康检查、查询、状态、SSE、审批和数据库发现 API
 - [x] BIRD EX 与 Schema Recall 评测脚本
 - [x] SQLite Authorizer：查询执行入口默认拒绝非读取操作（PR #3）
 - [x] Embedding API Key 默认值改为空字符串（PR #2）
-- [x] GitHub Actions：锁定依赖安装、Ruff、pytest
+- [x] GitHub Actions：锁定依赖安装、Ruff、Python 单元测试、PostgreSQL 集成测试，以及前端 TypeScript 检查、production build 和测试
 
 ## P1：先修复 Agent 正确性
 
@@ -36,15 +36,20 @@
 - [x] **HITL HTTP + Graph 端到端测试**：使用真实编译主图、Mock LLM、MemorySaver 和临时 SQLite，覆盖 HTTP 查询 → SQL 生成 → Guard → interrupt → approve / reject → Graph resume；批准验证 Guard 二次复核和真实 DELETE 提交，拒绝验证数据不变及重复审批被拒。
 - [x] **自愈链路端到端测试**：使用真实 SQLite 的 ABS 整数溢出触发运行时执行错误，验证生成 → Guard → 执行失败 → Reflection → Guard → 修正 SQL 执行成功；另验证 `max_retry=1` 时只重试一次并进入 fallback，不会无限循环。HITL interrupt → resume 已由上面的 HTTP + Graph 集成测试覆盖。
 
-## P2：服务与产品化（等核心逻辑稳定后）
+## P2：服务与产品化（核心逻辑稳定后的工作）
 
-- [x] FastAPI 应用入口与 lifespan：统一创建/关闭连接池、Checkpointer、Store 和 Graph；提供 GET /health。
-- [x] 查询 API：POST /api/v1/query 调用现有 LangGraph；GET /api/v1/query/{thread_id} 读取 Checkpointer 状态。
-- [x] **SSE 事件协议与流式推送**：新增 `GET /api/v1/query/{thread_id}/events`，通过 LangGraph `astream_events(version="v2")` 推送节点开始/完成、审批等待/决定和查询终态；支持 `Last-Event-ID` 重放、256 条进程内事件缓冲及 checkpoint 快照 resync。审批等待期间保持连接，恢复后继续推送；不改变现有 HITL 安全校验。当前为节点级事件，不包含 LLM Token 级流式输出。
-- [x] 审批详情、批准/拒绝与 Graph resume API（PR #21，已合并）。
+- [x] FastAPI 应用入口与 lifespan：统一创建 / 关闭连接池、Checkpointer、Store 和 Graph；提供 GET /health。
+- [x] 查询 API：`POST /api/v1/query` 调用现有 LangGraph；`GET /api/v1/query/{thread_id}` 读取 Checkpointer 状态。
+- [x] **SQLite 数据库发现 API**：`GET /api/v1/databases` 扫描配置的数据集目录，返回具有匹配 `.sqlite` 文件的数据库 ID；Next.js 工作台通过下拉框选择数据库（PR #30）。
+- [x] **SSE 事件协议与流式推送**：新增 `GET /api/v1/query/{thread_id}/events`，通过 LangGraph `astream_events(version="v2")` 推送节点开始 / 完成、审批等待 / 决定和查询终态；支持 `Last-Event-ID` 重放、256 条进程内事件缓冲及 checkpoint 快照 resync。审批等待期间保持连接，恢复后继续推送；不改变现有 HITL 安全校验。当前为节点级事件，不包含 LLM Token 级流式输出。
+- [x] 审批详情、批准 / 拒绝与 Graph resume API（PR #21，已合并）。
+- [x] **Next.js 工作台基础版**：独立 `frontend/` 提供会话 Thread 恢复、数据库自动发现与选择、查询提交、节点级 SSE、SQL / 结果表格、摘要和 HITL 审批界面。GitHub Actions 已运行 npm ci、TypeScript 检查、production build 和 Node 内置测试（4 passed）。
+- [ ] **ECharts 图表渲染**：后端已生成图表配置；工作台目前展示配置 JSON，尚未渲染交互图表。
+- [ ] **工作台 Demo 与真实运行截图**：README 已有本地启动说明和 API 调用示例；仍需补充真实工作台查询、结果展示和审批流程的演示及截图。
+- [ ] **生产部署说明**：目前文档覆盖本地开发启动，不包含完整的生产部署流程、配置与运维说明。
+- [ ] **身份认证与访问控制**：FastAPI / 工作台尚无用户身份认证；当前仅适合本机回环访问，不应暴露到不可信网络。
+- [ ] **后台查询任务恢复**：查询任务目前运行在 FastAPI 进程内的 asyncio 后台任务中；服务重启不会自动恢复尚未完成的查询。Checkpointer 保存图状态，但不等同于后台任务队列。
 - [ ] Langfuse Trace 接入。
-- [ ] **Next.js 工作台 MVP**：已加入独立 `frontend/`，包含会话 Thread 恢复、查询提交、节点级 SSE、SQL / 结果表格、摘要与 HITL 审批；Node 内置单测已在 GitHub Actions 通过（4 passed），本地 TypeScript 检查与 production build 已完成。后续补图表渲染、数据库发现和真实运行截图。
-- [ ] README Demo、部署说明与真实运行截图。
 
 ## 研究与评测后续
 
@@ -58,5 +63,5 @@
 1. 一次只处理一个问题；先写回归测试，再改实现。
 2. 每项工作使用独立分支和 PR，不直接推送 main。
 3. 不因目录对称性创建空模块；新目录必须有明确职责。
-4. 运行并记录实际验证命令：uv run ruff check .、uv run pytest -q；依赖真实数据/服务的集成测试另行说明。
+4. 运行并记录实际验证命令：`uv run ruff check .`、`uv run pytest -q`；依赖真实数据 / 服务的集成测试另行说明。
 5. 不提交 .env、BIRD 数据、索引缓存或大型评测原始产物。
