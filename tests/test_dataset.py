@@ -5,6 +5,7 @@ import json
 import pytest
 
 from aegis_sql.dataset import (
+    discover_databases,
     foreign_key_adjacency,
     foreign_keys_by_table,
     load_dev_tables,
@@ -30,6 +31,29 @@ def test_sqlite_database_path_validates_identifier_and_file(tmp_path):
         sqlite_database_path(root, "../sample_db")
     with pytest.raises(ValueError, match="未知 db_id"):
         sqlite_database_path(root, "missing_db")
+
+
+def test_discover_databases_returns_sorted_ids_with_matching_sqlite_files(tmp_path):
+    root = tmp_path / "MINIDEV"
+    database_root = root / "dev_databases"
+
+    for db_id in ("zebra_custom", "california_schools"):
+        database = database_root / db_id / f"{db_id}.sqlite"
+        database.parent.mkdir(parents=True)
+        database.touch()
+
+    missing_file = database_root / "missing_database"
+    missing_file.mkdir(parents=True)
+
+    invalid_id = database_root / "not-a-valid-id"
+    invalid_id.mkdir(parents=True)
+    (invalid_id / "not-a-valid-id.sqlite").touch()
+
+    assert discover_databases(root) == ["california_schools", "zebra_custom"]
+
+
+def test_discover_databases_returns_empty_when_database_directory_is_missing(tmp_path):
+    assert discover_databases(tmp_path / "missing") == []
 
 
 def test_read_text_with_fallback_handles_bird_cp1252_bytes(tmp_path):
