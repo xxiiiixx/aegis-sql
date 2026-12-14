@@ -64,6 +64,7 @@ export function describeQueryEvent(eventName, data = {}) {
     case "approval.decision_submitted":
       return data.decision === "approve" ? "已提交批准决定，正在恢复执行。" : "已提交拒绝决定。";
     case "query.resync":
+    case "query.snapshot":
       return "已从服务端恢复当前查询状态。";
     case "query.completed":
       return "查询完成。";
