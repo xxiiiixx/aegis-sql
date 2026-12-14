@@ -6,7 +6,7 @@
 
 AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究原型。它将自然语言问题转换成 SQLite SQL，并通过 Schema 检索、SQL 生成、静态安全检查、只读查询或审批写入、自愈和结果摘要形成一条可测试的 Agent 流程。
 
-当前重点是验证 Agent 与检索/执行算法，不是已经完成的企业级 Web 产品。FastAPI 应用入口、资源生命周期、健康检查、异步查询提交和 Checkpointer 状态查询已实现；SSE、审批 API、Langfuse 和 Next.js 仍属于后续规划。
+当前重点是验证 Agent 与检索/执行算法，不是已经完成的企业级 Web 产品。FastAPI 应用入口、资源生命周期、健康检查、异步查询提交、Checkpointer 状态查询和 HITL 审批恢复 API 已实现；SSE、Langfuse 和 Next.js 仍属于后续规划。
 
 ## 2. 当前实现状态
 
@@ -196,6 +196,8 @@ uv run pytest -q
 
 GitHub Actions 对 Python 3.12 执行锁定依赖安装、Ruff 和 pytest。需要 BIRD 数据或 PostgreSQL 的测试在未准备相应资源时会跳过；轻量 CI 通过不等于所有集成场景均已覆盖。
 
+`tests/test_api_hitl_e2e.py` 使用真实编译的 LangGraph 主图、Mock LLM、MemorySaver 和临时 SQLite 数据库，贯通 FastAPI 查询提交、SQL 生成、Guard、interrupt、HTTP approve / reject、Command resume 与真实 SQLite 写入。批准用例验证恢复后重新经过 Guard 并提交 DELETE；拒绝用例验证图结束且数据库内容不变。该测试不依赖真实 LLM API、PostgreSQL 或 BIRD 数据。
+
 ### 6.2 评测入口
 
 - evals/eval_runner.py：BIRD Mini-Dev SQL 执行结果对比，支持 G0–G3 消融配置、分层抽样和并发。
@@ -212,7 +214,7 @@ GitHub Actions 对 Python 3.12 执行锁定依赖安装、Ruff 和 pytest。需�
 
 后续可按优先级逐步增加：
 
-1. **FastAPI API 扩展**：应用入口、lifespan、查询提交和 Checkpointer 状态查询已实现；下一步补充审批详情、批准/拒绝与 Graph resume API。
+1. **FastAPI API 扩展**：应用入口、lifespan、查询提交、Checkpointer 状态查询和 HITL 审批恢复 API 已实现；下一步补充 SSE 事件协议与流式推送。
 2. **SSE**：向客户端推送节点状态、Token 与最终结果。
 3. **可观测性**：将 LangGraph trace 接入 Langfuse。
 4. **前端**：Next.js 展示会话、SQL、结果、图表和 HITL 交互。
