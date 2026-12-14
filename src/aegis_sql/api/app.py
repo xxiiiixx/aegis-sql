@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -242,7 +242,7 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
         tags=["query"],
         summary="Start a Text-to-SQL query",
     )
-    async def submit_query(payload: QueryRequest, request: Request) -> QueryResponse:
+    async def submit_query(\n        payload: QueryRequest, request: Request, response: Response\n    ) -> QueryResponse:
         """Schedule one query with a server-generated, isolated LangGraph thread."""
         runtime_settings: Settings = request.app.state.settings
         try:
@@ -274,6 +274,7 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=503, detail="Query service is unavailable") from None
 
         request.app.state.query_jobs[thread_id]["task"] = task
+        response.headers["Location"] = f"/api/v1/query/{thread_id}"
         return QueryResponse(
             thread_id=thread_id,
             status="running",
