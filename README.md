@@ -256,7 +256,7 @@ uv run python -m aegis_sql.mcp_server.sqlite_server
 - SQL AST 层允许 SELECT 自动执行；INSERT / UPDATE / DELETE 与普通表 CREATE / DROP / ALTER TABLE 需要审批。
 - SELECT 始终使用 mode=ro；审批写入使用独立 mode=rw 事务通道，只允许 SQL_WRITE_ENABLED_DB_IDS 白名单中的非 BIRD 数据库。
 - BIRD 数据库始终只读。ATTACH / DETACH / PRAGMA / load_extension、临时表和未支持 DDL 始终拒绝。
-- 审批 ID 绑定 thread_id、SQL 与 db_id；审批 API 只接受当前 Checkpointer 中待处理的 approval_id 和 approve / reject 决策，不接受客户端提交 SQL。批准后重新经过 Guard；审批写入执行器不作为 MCP 工具暴露。当前没有身份认证，服务仅适合本机回环访问；仍无前端审批 UI。
+- 审批 ID 绑定 thread_id、SQL 与 db_id；审批 API 只接受当前 Checkpointer 中待处理的 approval_id 和 approve / reject 决策，不接受客户端提交 SQL。批准后重新经过 Guard；审批写入执行器不作为 MCP 工具暴露。Next.js 工作台提供审批界面，但当前没有身份认证，服务仅适合本机回环访问。
 
 配置示例：
 
