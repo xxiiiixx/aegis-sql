@@ -176,8 +176,8 @@ def _query_response(
     )
 
 
-async def _run_query(app: FastAPI, thread_id: str, graph_input: dict, config: dict) -> None:
-    """Run one graph in the background; durable graph state is written by the checkpointer."""
+async def _run_query(app: FastAPI, thread_id: str, graph_input: Any, config: dict) -> None:
+    """Run a new graph input or resume Command in the background."""
     job = app.state.query_jobs[thread_id]
     try:
         await app.state.graph.ainvoke(graph_input, config=config)
