@@ -208,7 +208,7 @@ POST 查询接口创建当前服务进程内的 asyncio 后台任务并立即返
 
 最近查询列表只在浏览器 localStorage 保存 thread_id、db_id、问题和状态摘要；查询状态与结果仍以服务端 PostgreSQL Checkpointer 为准。前端不连接 SQLite、不提交 SQL、不自行判断 SQL 是否安全。身份认证未实现，因此前后端都只适合本地可信开发环境。
 
-运行要求 Node.js 20.9+；进入 `frontend/` 后执行 `cp .env.example .env.local`、`npm install`、`npm run dev`。首次安装会生成 `package-lock.json)，应提交锁文件以保证依赖可复现。当前开发分支尚未安装前端依赖，TypeScript 与 production build 验证待本地执行。
+运行要求 Node.js 20.9+；进入 `frontend/` 后执行 `cp .env.example .env.local`、`npm install`、`npm run dev`。首次安装会生成 `package-lock.json`，应提交锁文件以保证依赖可复现。当前开发分支尚未安装前端依赖，TypeScript 与 production build 验证待本地执行。
 
 ## 6. 测试与评测
 
