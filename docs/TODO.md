@@ -43,7 +43,7 @@
 - [x] **SSE 事件协议与流式推送**：新增 `GET /api/v1/query/{thread_id}/events`，通过 LangGraph `astream_events(version="v2")` 推送节点开始/完成、审批等待/决定和查询终态；支持 `Last-Event-ID` 重放、256 条进程内事件缓冲及 checkpoint 快照 resync。审批等待期间保持连接，恢复后继续推送；不改变现有 HITL 安全校验。当前为节点级事件，不包含 LLM Token 级流式输出。
 - [x] 审批详情、批准/拒绝与 Graph resume API（PR #21，已合并）。
 - [ ] Langfuse Trace 接入。
-- [ ] **Next.js 工作台 MVP**：已加入独立 `frontend/`，包含会话 Thread 恢复、查询提交、节点级 SSE、SQL / 结果表格、摘要与 HITL 审批；Node 内置单测已在 GitHub Actions 通过（4 passed），待本地安装依赖并运行 `npm run typecheck` 与 `npm run build`。后续补图表渲染、数据库发现和真实运行截图。
+- [ ] **Next.js 工作台 MVP**：已加入独立 `frontend/`，包含会话 Thread 恢复、查询提交、节点级 SSE、SQL / 结果表格、摘要与 HITL 审批；Node 内置单测已在 GitHub Actions 通过（4 passed），本地 TypeScript 检查与 production build 已完成。后续补图表渲染、数据库发现和真实运行截图。
 - [ ] README Demo、部署说明与真实运行截图。
 
 ## 研究与评测后续
