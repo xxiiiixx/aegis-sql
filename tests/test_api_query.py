@@ -144,7 +144,7 @@ def test_post_query_returns_task_id_and_get_reads_checkpoint(monkeypatch, tmp_pa
         assert accepted["sql"] is None
         assert response.headers["location"] == f"/api/v1/query/{accepted['thread_id']}"
         assert graph.finished.wait(timeout=2)
-        _wait_for_job_cleanup(app, thread_id)
+        _wait_for_job_cleanup(app, accepted["thread_id"])
         assert graph.config == {"configurable": {"thread_id": accepted["thread_id"]}}
         assert graph.input_state["evidence"] == "use official count"
 
