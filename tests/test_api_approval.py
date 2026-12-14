@@ -66,10 +66,12 @@ class ApprovalGraph:
             return SimpleNamespace(values={}, next=(), tasks=())
         return self.snapshot
 
-    async def ainvoke(self, command, config):
+    async def astream_events(self, command, config, version):
+        assert version == "v2"
         assert config == self.config
         assert isinstance(command, Command)
         self.command = command
+        yield {"event": "on_chain_start", "metadata": {"langgraph_node": "hitl"}}
         approved = command.resume["approved"]
         values = dict(self.snapshot.values)
         values["hitl_approved"] = approved
@@ -85,8 +87,12 @@ class ApprovalGraph:
                 }
             )
         self.snapshot = SimpleNamespace(values=values, next=(), tasks=())
+        yield {
+            "event": "on_chain_end",
+            "metadata": {"langgraph_node": "hitl"},
+            "data": {"output": values},
+        }
         self.finished.set()
-        return values
 
 
 def _make_app(monkeypatch, tmp_path, graph):
