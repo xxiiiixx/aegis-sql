@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
@@ -307,6 +308,13 @@ def test_get_query_rejects_invalid_thread_id(monkeypatch, tmp_path):
 
 
 
+def _wait_for_job_cleanup(app, thread_id):
+    deadline = time.monotonic() + 2
+    while thread_id in app.state.query_jobs and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert thread_id not in app.state.query_jobs
+
+
 def test_sse_replays_query_events_and_resumes_after_last_event_id(monkeypatch, tmp_path):
     _add_database(tmp_path)
     graph = StubGraph(
@@ -325,6 +333,7 @@ def test_sse_replays_query_events_and_resumes_after_last_event_id(monkeypatch, t
         )
         thread_id = accepted.json()["thread_id"]
         assert graph.finished.wait(timeout=2)
+        _wait_for_job_cleanup(app, thread_id)
 
         events = client.get(f"/api/v1/query/{thread_id}/events")
         assert events.status_code == 200
@@ -366,6 +375,7 @@ def test_sse_rebuilds_snapshot_when_process_event_history_is_missing(monkeypatch
         )
         thread_id = accepted.json()["thread_id"]
         assert graph.finished.wait(timeout=2)
+        _wait_for_job_cleanup(app, thread_id)
         app.state.query_events.pop(thread_id)
 
         response = client.get(
