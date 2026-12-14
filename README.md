@@ -33,7 +33,7 @@ flowchart TD
     Guard -->|危险 / 未授权| End
     Execute -->|执行错误| Reflect["Reflection"]
     Reflect --> Guard
-    Execute -->|成功且非空| Insight["Insight + 可选 ECharts 配置"]
+    Execute -->|成功（包括空结果）| Insight["Insight + 可选 ECharts 配置"]
     Insight --> End
 ~~~
 
