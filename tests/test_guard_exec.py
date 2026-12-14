@@ -124,6 +124,8 @@ def test_guard_uses_schema_catalog_to_reject_hallucinated_tables_and_columns():
     assert "未知列" in out["exec_error"]
 
 
+@pytest.mark.integration
+@pytest.mark.bird
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 def test_execute_runs_real_query_and_reports_error():
     """执行节点应真的打到只读库；错误列名要变成 exec_error。"""
@@ -231,6 +233,8 @@ async def test_reflection_rewrites_and_increments_retry():
     assert out["retry_count"] == 1
 
 
+@pytest.mark.integration
+@pytest.mark.bird
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 async def test_full_graph_self_heals_with_fake_llm():
     """端到端：两个 Worker 都给出错误列 → 执行失败 → 反思修正 → 再执行成功。"""
@@ -440,6 +444,8 @@ async def test_graph_rejects_write_without_execution_when_hitl_denied(monkeypatc
     assert resumed["hitl_approved"] is False
 
 
+@pytest.mark.integration
+@pytest.mark.bird
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 async def test_bird_write_is_rejected_without_hitl():
     """BIRD 官方数据库始终只读；DELETE 不进入审批流程。"""
