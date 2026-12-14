@@ -150,10 +150,13 @@ def wait_for_api_ready(
         try:
             with urlopen(API_HEALTH_URL, timeout=API_HEALTH_REQUEST_TIMEOUT) as response:
                 payload = json.loads(response.read().decode("utf-8"))
-            if response.status == 200 and isinstance(payload, dict):
-                if payload.get("status") == "ok":
-                    _drain_output(output)
-                    return process.poll() is None
+            if (
+                response.status == 200
+                and isinstance(payload, dict)
+                and payload.get("status") == "ok"
+            ):
+                _drain_output(output)
+                return process.poll() is None
         except (OSError, TimeoutError, ValueError):
             pass
 
