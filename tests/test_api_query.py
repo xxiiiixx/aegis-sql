@@ -51,10 +51,12 @@ class BlockingStubGraph(StubGraph):
     def __init__(self):
         super().__init__({})
         self.cancelled = threading.Event()
+        self.started = threading.Event()
 
     async def ainvoke(self, state, config):
         self.input_state = state
         self.config = config
+        self.started.set()
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:
@@ -307,5 +309,6 @@ def test_lifespan_cancels_in_flight_query_jobs(monkeypatch, tmp_path):
             json={"db_id": "sample_db", "question": "a long query"},
         )
         assert response.status_code == 202
+        assert graph.started.wait(timeout=2)
 
     assert graph.cancelled.wait(timeout=2)
