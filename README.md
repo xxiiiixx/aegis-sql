@@ -122,7 +122,7 @@ curl -X POST http://127.0.0.1:8000/api/v1/query \
   -d '{"db_id":"california_schools","question":"How many schools are there?"}'
 ~~~
 
-响应包含服务端生成的 `thread_id`、执行状态、SQL、结果和摘要。使用该 ID 查询持久化状态：
+`POST` 立即返回 HTTP 202、`status: "running"` 和服务端生成的 `thread_id`（同时在 `Location` 响应头提供状态地址）。随后轮询该 ID 获取 SQL、执行结果、摘要和最新状态：
 
 ~~~bash
 curl http://127.0.0.1:8000/api/v1/query/<thread_id>
@@ -154,7 +154,7 @@ MCP Server 使用 stdio 传输，可由兼容的 MCP Host 启动：
 uv run python -m aegis_sql.mcp_server.sqlite_server
 ~~~
 
-`uv run aegis-sql` 会启动 FastAPI 服务。除 `GET /health` 外，当前提供同步查询 `POST /api/v1/query` 和 Checkpointer 状态查询 `GET /api/v1/query/{thread_id}`。写操作若触发图内 HITL，会返回 `awaiting_approval`，但 HTTP 审批/恢复接口尚未实现。服务启动时要求配置 `LLM_API_KEY` 并能够连接 PostgreSQL；服务默认只监听本机回环地址，尚未提供身份认证。
+`uv run aegis-sql` 会启动 FastAPI 服务。除 `GET /health` 外，当前提供异步查询提交 `POST /api/v1/query` 和 Checkpointer 状态查询 `GET /api/v1/query/{thread_id}`。查询任务在当前服务进程的后台运行，图状态由 PostgreSQL Checkpointer 持久化；服务重启不会自动恢复尚未完成的后台任务。写操作若触发图内 HITL，会返回 `awaiting_approval`，但 HTTP 审批/恢复接口尚未实现。服务启动时要求配置 `LLM_API_KEY` 并能够连接 PostgreSQL；服务默认只监听本机回环地址，尚未提供身份认证。
 
 ## 安全边界
 
