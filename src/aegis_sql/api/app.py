@@ -20,7 +20,12 @@ from sse_starlette.sse import EventSourceResponse, ServerSentEvent
 
 from aegis_sql.api.events import QueryEventStream
 from aegis_sql.config import Settings, get_settings
-from aegis_sql.dataset import minidev_root, sqlite_database_path, validate_db_id
+from aegis_sql.dataset import (
+    discover_databases,
+    minidev_root,
+    sqlite_database_path,
+    validate_db_id,
+)
 from aegis_sql.graph.builder import build_graph
 from aegis_sql.graph.state import new_state
 from aegis_sql.memory import open_memory
@@ -35,6 +40,12 @@ GRAPH_NODE_NAMES = frozenset(
      "reflect", "fallback", "insight"}
 )
 MAX_QUERY_EVENT_STREAMS = 512
+
+
+class DatabaseListResponse(BaseModel):
+    """Available SQLite database IDs discovered under the configured dataset root."""
+
+    databases: list[str]
 
 
 class QueryRequest(BaseModel):
@@ -485,6 +496,19 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
     async def health_check() -> dict[str, str]:
         """Liveness endpoint; dependency readiness is enforced during startup."""
         return {"status": "ok"}
+
+    @app.get(
+        "/api/v1/databases",
+        response_model=DatabaseListResponse,
+        tags=["system"],
+        summary="List available SQLite databases",
+    )
+    async def list_databases(request: Request) -> DatabaseListResponse:
+        """Return database IDs backed by existing SQLite files under AEGIS_DATA_DIR."""
+        runtime_settings: Settings = request.app.state.settings
+        return DatabaseListResponse(
+            databases=discover_databases(minidev_root(runtime_settings.aegis_data_dir))
+        )
 
     @app.post(
         "/api/v1/query",

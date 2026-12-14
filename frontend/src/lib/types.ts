@@ -41,6 +41,10 @@ export interface QueryResponse {
   approval?: ApprovalInfo | null;
 }
 
+export interface DatabaseListResponse {
+  databases: string[];
+}
+
 export interface SubmitQueryRequest {
   db_id: string;
   question: string;

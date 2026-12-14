@@ -105,6 +105,24 @@ def _wait_for_job_cleanup(app, thread_id):
     assert thread_id not in app.state.query_jobs
 
 
+def test_get_databases_lists_only_available_sqlite_files(monkeypatch, tmp_path):
+    _add_database(tmp_path, "zebra_custom")
+    _add_database(tmp_path, "california_schools")
+    (tmp_path / "minidev" / "MINIDEV" / "dev_databases" / "missing_file").mkdir()
+
+    invalid_id = tmp_path / "minidev" / "MINIDEV" / "dev_databases" / "not-valid"
+    invalid_id.mkdir()
+    (invalid_id / "not-valid.sqlite").touch()
+
+    app = _make_app(monkeypatch, tmp_path, StubGraph({}))
+
+    with TestClient(app) as client:
+        response = client.get("/api/v1/databases")
+
+    assert response.status_code == 200
+    assert response.json() == {"databases": ["california_schools", "zebra_custom"]}
+
+
 def test_post_query_returns_task_id_and_get_reads_checkpoint(monkeypatch, tmp_path):
     _add_database(tmp_path)
     graph = StubGraph(
