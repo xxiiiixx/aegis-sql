@@ -47,6 +47,21 @@ class SlowStubGraph(StubGraph):
         return await super().ainvoke(state, config)
 
 
+class BlockingStubGraph(StubGraph):
+    def __init__(self):
+        super().__init__({})
+        self.cancelled = threading.Event()
+
+    async def ainvoke(self, state, config):
+        self.input_state = state
+        self.config = config
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.cancelled.set()
+            raise
+
+
 def _make_app(monkeypatch, tmp_path, graph):
     settings = Settings(
         pg_dsn="postgresql://user:pass@localhost/db",
@@ -109,6 +124,7 @@ def test_post_query_returns_task_id_and_get_reads_checkpoint(monkeypatch, tmp_pa
         assert accepted["db_id"] == "sample_db"
         assert accepted["question"] == "How many schools?"
         assert accepted["sql"] is None
+        assert response.headers["location"] == f"/api/v1/query/{accepted['thread_id']}"
         assert graph.finished.wait(timeout=2)
         assert graph.config == {"configurable": {"thread_id": accepted["thread_id"]}}
         assert graph.input_state["evidence"] == "use official count"
@@ -277,3 +293,19 @@ def test_get_query_rejects_invalid_thread_id(monkeypatch, tmp_path):
     with TestClient(app) as client:
         response = client.get("/api/v1/query/not-a-uuid")
         assert response.status_code == 422
+
+
+
+def test_lifespan_cancels_in_flight_query_jobs(monkeypatch, tmp_path):
+    _add_database(tmp_path)
+    graph = BlockingStubGraph()
+    app = _make_app(monkeypatch, tmp_path, graph)
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/query",
+            json={"db_id": "sample_db", "question": "a long query"},
+        )
+        assert response.status_code == 202
+
+    assert graph.cancelled.wait(timeout=2)
