@@ -191,10 +191,19 @@ POST 查询接口创建当前服务进程内的 asyncio 后台任务并立即返
 ~~~bash
 uv sync --locked --group dev
 uv run ruff check .
-uv run pytest -q
+uv run pytest -q -m "not integration"
 ~~~
 
-GitHub Actions 对 Python 3.12 执行锁定依赖安装、Ruff 和 pytest。需要 BIRD 数据或 PostgreSQL 的测试在未准备相应资源时会跳过；轻量 CI 通过不等于所有集成场景均已覆盖。
+pytest 使用以下标记区分外部资源：`integration`（所有外部资源测试）、`bird`（本地 BIRD Mini-Dev 数据）、`postgres`（PostgreSQL 服务）和 `pgvector`（BIRD + PostgreSQL / pgvector 联合测试）。纯单元测试不得因缺少这些资源而跳过；保留的 `skipif` 只保护确实访问外部资源的测试。
+
+GitHub Actions 对 Python 3.12 执行锁定依赖安装与 Ruff；Quality Job 只运行 `not integration` 的纯单元测试，并收集集成测试清单。独立 PostgreSQL Job 使用 pgvector 镜像运行不依赖 BIRD 的 PostgreSQL 往返测试。BIRD 数据不随仓库分发，因此 BIRD 与 pgvector 联合测试需在准备好数据集的环境中运行：
+
+~~~bash
+uv run pytest -q -m "bird and not pgvector"
+uv run pytest -q -m "postgres and not bird"
+uv run pytest -q -m pgvector
+uv run pytest -q  # 所有测试；缺少资源时按测试级 skipif 跳过
+~~~
 
 `tests/test_api_hitl_e2e.py` 使用真实编译的 LangGraph 主图、Mock LLM、MemorySaver 和临时 SQLite 数据库，贯通 FastAPI 查询提交、SQL 生成、Guard、interrupt、HTTP approve / reject、Command resume 与真实 SQLite 写入。批准用例验证恢复后重新经过 Guard 并提交 DELETE；拒绝用例验证图结束且数据库内容不变。该测试不依赖真实 LLM API、PostgreSQL 或 BIRD 数据。
 
