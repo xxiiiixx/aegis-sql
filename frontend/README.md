@@ -37,7 +37,7 @@ npm start         # serve the production build
 
 ## Notes
 
-- The database ID is entered manually because the backend does not currently expose a database-discovery endpoint.
+- The workbench loads available SQLite database IDs from `GET /api/v1/databases` and lets you select one from the database dropdown. The API discovers databases by checking for matching `.sqlite` files under the configured data directory.
 - Recent query references are stored in browser localStorage. Query state itself remains in the backend Checkpointer and is restored by thread ID.
 - The UI never executes SQL directly. Read/write policy and approval validation remain enforced by FastAPI, LangGraph, Guard, and SQLite Authorizer.
 - Browser EventSource automatically sends `Last-Event-ID` on reconnect. The UI closes the stream after a terminal query event.
