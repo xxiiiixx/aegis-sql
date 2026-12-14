@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import threading
+import time
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
@@ -66,10 +67,12 @@ class ApprovalGraph:
             return SimpleNamespace(values={}, next=(), tasks=())
         return self.snapshot
 
-    async def ainvoke(self, command, config):
+    async def astream_events(self, command, config, version):
+        assert version == "v2"
         assert config == self.config
         assert isinstance(command, Command)
         self.command = command
+        yield {"event": "on_chain_start", "metadata": {"langgraph_node": "hitl"}}
         approved = command.resume["approved"]
         values = dict(self.snapshot.values)
         values["hitl_approved"] = approved
@@ -85,8 +88,19 @@ class ApprovalGraph:
                 }
             )
         self.snapshot = SimpleNamespace(values=values, next=(), tasks=())
+        yield {
+            "event": "on_chain_end",
+            "metadata": {"langgraph_node": "hitl"},
+            "data": {"output": values},
+        }
         self.finished.set()
-        return values
+
+
+def _wait_for_job_cleanup(app, thread_id):
+    deadline = time.monotonic() + 2
+    while thread_id in app.state.query_jobs and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert thread_id not in app.state.query_jobs
 
 
 def _make_app(monkeypatch, tmp_path, graph):
@@ -128,6 +142,7 @@ def test_approval_endpoint_resumes_exact_pending_write(monkeypatch, tmp_path):
         assert response.headers["location"] == f"/api/v1/query/{thread_id}"
         assert response.json()["status"] == "running"
         assert graph.finished.wait(timeout=2)
+        _wait_for_job_cleanup(app, thread_id)
         assert graph.command.resume == {
             "approved": True,
             "approval_id": graph.approval_id,
@@ -152,6 +167,7 @@ def test_approval_endpoint_rejects_without_executing(monkeypatch, tmp_path):
 
         assert response.status_code == 202
         assert graph.finished.wait(timeout=2)
+        _wait_for_job_cleanup(app, thread_id)
         assert graph.command.resume == {
             "approved": False,
             "approval_id": graph.approval_id,
@@ -206,6 +222,7 @@ def test_approval_endpoint_rejects_replay_after_decision(monkeypatch, tmp_path):
         )
         assert first.status_code == 202
         assert graph.finished.wait(timeout=2)
+        _wait_for_job_cleanup(app, thread_id)
 
         replay = client.post(
             f"/api/v1/query/{thread_id}/approval",

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import json
 import logging
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from typing import Any, Literal
@@ -14,7 +16,9 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from langchain_openai import ChatOpenAI
 from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sse_starlette.sse import EventSourceResponse, ServerSentEvent
 
+from aegis_sql.api.events import QueryEventStream
 from aegis_sql.config import Settings, get_settings
 from aegis_sql.dataset import minidev_root, sqlite_database_path, validate_db_id
 from aegis_sql.graph.builder import build_graph
@@ -26,6 +30,11 @@ logger = logging.getLogger(__name__)
 QueryStatus = Literal[
     "running", "completed", "failed", "awaiting_approval", "interrupted", "rejected"
 ]
+GRAPH_NODE_NAMES = frozenset(
+    {"init", "schema_link", "sql_worker", "selector", "guard", "hitl", "execute",
+     "reflect", "fallback", "insight"}
+)
+MAX_QUERY_EVENT_STREAMS = 512
 
 
 class QueryRequest(BaseModel):
@@ -176,19 +185,237 @@ def _query_response(
     )
 
 
-async def _run_query(app: FastAPI, thread_id: str, graph_input: Any, config: dict) -> None:
-    """Run a new graph input or resume Command in the background."""
-    job = app.state.query_jobs[thread_id]
+def _get_event_stream(app: FastAPI, thread_id: str) -> QueryEventStream:
+    """Return a per-query event stream, pruning old terminal streams when possible."""
+    streams: OrderedDict[str, QueryEventStream] = app.state.query_events
+    stream = streams.get(thread_id)
+    if stream is None:
+        stream = QueryEventStream()
+        streams[thread_id] = stream
+    streams.move_to_end(thread_id)
+    while len(streams) > MAX_QUERY_EVENT_STREAMS:
+        removable = next(
+            (key for key, candidate in streams.items() if key != thread_id and candidate.closed),
+            None,
+        )
+        if removable is None:
+            break
+        streams.pop(removable, None)
+    return stream
+
+
+def _node_event_payload(node: str, output: Any) -> dict[str, Any]:
+    """Expose a small, stable subset of a node update; never leak internal graph state."""
+    payload: dict[str, Any] = {"node": node, "status": "completed"}
+    if not isinstance(output, dict):
+        return payload
+
+    if node == "schema_link":
+        catalog = output.get("schema_catalog")
+        if isinstance(catalog, dict):
+            payload["table_count"] = len(catalog)
+            payload["column_count"] = sum(
+                len(columns) for columns in catalog.values() if isinstance(columns, list)
+            )
+    elif node == "sql_worker":
+        candidates = output.get("candidate_sqls")
+        if isinstance(candidates, list):
+            payload["candidates"] = [
+                {
+                    key: candidate[key]
+                    for key in ("strategy", "sql", "valid", "error")
+                    if key in candidate
+                }
+                for candidate in candidates
+                if isinstance(candidate, dict)
+            ]
+    elif node == "selector":
+        if isinstance(output.get("selected_sql"), str):
+            payload["sql"] = output["selected_sql"]
+    elif node == "guard":
+        for key in ("guardrail_passed", "approval_required", "sql_operation", "high_risk_reason"):
+            if key in output:
+                payload[key] = output[key]
+    elif node == "hitl":
+        for key in ("hitl_approved", "approval_required", "sql_operation"):
+            if key in output:
+                payload[key] = output[key]
+    elif node == "execute":
+        result = output.get("exec_result")
+        if isinstance(result, dict):
+            payload["result"] = {
+                key: result[key]
+                for key in ("ok", "row_count", "affected_rows", "truncated", "elapsed_ms", "error")
+                if key in result
+            }
+        if output.get("exec_error"):
+            payload["error"] = output["exec_error"]
+    elif node == "reflect":
+        for key in ("retry_count", "selected_sql"):
+            if key in output:
+                payload[key] = output[key]
+    elif node == "insight":
+        for key in ("insight_summary", "echarts_option"):
+            if key in output:
+                payload[key] = output[key]
+    elif node == "fallback":
+        for key in ("exec_error", "insight_summary"):
+            if key in output:
+                payload[key] = output[key]
+    return payload
+
+
+async def _read_query_response(app: FastAPI, thread_id: str) -> QueryResponse:
+    """Read the public query view from Checkpointer or the pre-checkpoint live job."""
+    job = app.state.query_jobs.get(thread_id)
+    config = {"configurable": {"thread_id": thread_id}}
     try:
-        await app.state.graph.ainvoke(graph_input, config=config)
+        snapshot = await app.state.graph.aget_state(config)
+    except Exception:
+        logger.exception("Query state lookup failed (thread_id=%s)", thread_id)
+        raise HTTPException(status_code=500, detail="Unable to read query state") from None
+
+    if not snapshot.values:
+        if job is None:
+            raise HTTPException(status_code=404, detail="Query not found")
+        task = job.get("task")
+        running = task is not None and not task.done()
+        error = job.get("error")
+        return QueryResponse(
+            thread_id=thread_id,
+            status="failed" if error or not running else "running",
+            db_id=job["db_id"],
+            question=job["question"],
+            error=error or (None if running else "Query did not produce a checkpoint"),
+        )
+
+    task = job.get("task") if job else None
+    running = task is not None and not task.done()
+    response = _query_response(
+        thread_id,
+        snapshot.values,
+        interrupts=_snapshot_interrupts(snapshot),
+        next_nodes=snapshot.next,
+        running=running,
+    )
+    if job and job.get("error"):
+        response = response.model_copy(update={"status": "failed", "error": job["error"]})
+    return response
+
+
+def _last_event_id(request: Request) -> int:
+    """Parse the standard SSE cursor; event IDs are non-negative integers."""
+    value = request.headers.get("last-event-id")
+    if value is None or value == "":
+        return 0
+    try:
+        cursor = int(value)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Last-Event-ID must be an integer") from None
+    if cursor < 0:
+        raise HTTPException(status_code=400, detail="Last-Event-ID must be non-negative")
+    return cursor
+
+
+async def _sse_event_generator(
+    request: Request,
+    thread_id: str,
+    event_stream: QueryEventStream,
+    last_event_id: int,
+) -> AsyncIterator[ServerSentEvent]:
+    """Serialize replayed and live query events as standards-compliant SSE frames."""
+
+    async def current_snapshot() -> dict[str, Any]:
+        response = await _read_query_response(request.app, thread_id)
+        return response.model_dump(mode="json")
+
+    async for item in event_stream.subscribe(last_event_id, current_snapshot):
+        if await request.is_disconnected():
+            return
+        yield ServerSentEvent(
+            id=str(item.id),
+            event=item.event,
+            data=json.dumps(item.data, ensure_ascii=False, separators=(",", ":")),
+            retry=3000,
+        )
+
+
+async def _run_query(app: FastAPI, thread_id: str, graph_input: Any, config: dict) -> None:
+    """Run or resume a graph in the background while publishing node lifecycle events."""
+    job = app.state.query_jobs[thread_id]
+    event_stream = app.state.query_events[thread_id]
+    try:
+        async for event in app.state.graph.astream_events(graph_input, config=config, version="v2"):
+            metadata = event.get("metadata") or {}
+            node = metadata.get("langgraph_node")
+            if node not in GRAPH_NODE_NAMES:
+                continue
+            if event.get("event") == "on_chain_start":
+                await event_stream.publish("graph.node.started", {"node": node})
+            elif event.get("event") == "on_chain_end":
+                output = (event.get("data") or {}).get("output")
+                await event_stream.publish(
+                    "graph.node.completed",
+                    _node_event_payload(node, output),
+                )
+            elif event.get("event") == "on_chain_error":
+                await event_stream.publish("graph.node.failed", {"node": node})
+
+        snapshot = await app.state.graph.aget_state(config)
+        response = _query_response(
+            thread_id,
+            snapshot.values,
+            interrupts=_snapshot_interrupts(snapshot),
+            next_nodes=snapshot.next,
+        )
+        if response.status == "awaiting_approval":
+            await event_stream.publish(
+                "approval.required",
+                {
+                    "thread_id": thread_id,
+                    "approval": (
+                        response.approval.model_dump(mode="json") if response.approval else None
+                    ),
+                },
+            )
+        else:
+            terminal_event = {
+                "completed": "query.completed",
+                "rejected": "query.rejected",
+                "failed": "query.failed",
+                "interrupted": "query.interrupted",
+            }.get(response.status, "query.failed")
+            await event_stream.publish(
+                terminal_event,
+                response.model_dump(mode="json"),
+                terminal=True,
+            )
     except asyncio.CancelledError:
         job["error"] = "Query cancelled because the service is shutting down"
+        cancelled = QueryResponse(
+            thread_id=thread_id,
+            status="interrupted",
+            db_id=job["db_id"],
+            question=job["question"],
+            error=job["error"],
+        )
+        await event_stream.publish(
+            "query.interrupted", cancelled.model_dump(mode="json"), terminal=True
+        )
         raise
     except Exception:
         logger.exception("Query graph failed (thread_id=%s)", thread_id)
         job["error"] = "Query execution failed"
+        failed = QueryResponse(
+            thread_id=thread_id,
+            status="failed",
+            db_id=job["db_id"],
+            question=job["question"],
+            error=job["error"],
+        )
+        await event_stream.publish("query.failed", failed.model_dump(mode="json"), terminal=True)
     else:
-        # Completed and interrupted runs are both represented by the LangGraph checkpoint.
+        # Completed and approval-interrupted runs are represented by the checkpoint.
         app.state.query_jobs.pop(thread_id, None)
     finally:
         job["task"] = None
@@ -228,6 +455,7 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
             app.state.graph = graph
             app.state.query_jobs = {}
             app.state.query_locks = {}
+            app.state.query_events = OrderedDict()
             try:
                 yield
             finally:
@@ -241,6 +469,7 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
                 if pending:
                     await asyncio.gather(*pending, return_exceptions=True)
                 app.state.query_jobs.clear()
+                app.state.query_events.clear()
                 app.state.graph = None
                 app.state.memory = None
                 app.state.settings = None
@@ -283,6 +512,11 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
             "error": None,
             "phase": "running",
         }
+        event_stream = _get_event_stream(request.app, thread_id)
+        await event_stream.publish(
+            "query.started",
+            {"thread_id": thread_id, "db_id": payload.db_id, "question": payload.question},
+        )
         try:
             task = asyncio.create_task(
                 _run_query(
@@ -295,11 +529,22 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
             )
         except Exception:
             request.app.state.query_jobs.pop(thread_id, None)
+            failed = QueryResponse(
+                thread_id=thread_id,
+                status="failed",
+                db_id=payload.db_id,
+                question=payload.question,
+                error="Query service is unavailable",
+            )
+            await event_stream.publish(
+                "query.failed", failed.model_dump(mode="json"), terminal=True
+            )
             logger.exception("Could not schedule query (thread_id=%s)", thread_id)
             raise HTTPException(status_code=503, detail="Query service is unavailable") from None
 
         request.app.state.query_jobs[thread_id]["task"] = task
         response.headers["Location"] = f"/api/v1/query/{thread_id}"
+        response.headers["Link"] = f'</api/v1/query/{thread_id}/events>; rel="events"'
         return QueryResponse(
             thread_id=thread_id,
             status="running",
@@ -315,41 +560,34 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
     )
     async def get_query(thread_id: UUID, request: Request) -> QueryResponse:
         """Read the persisted state, falling back to the live job before its first checkpoint."""
-        thread_key = str(thread_id)
-        job = request.app.state.query_jobs.get(thread_key)
-        config = {"configurable": {"thread_id": thread_key}}
-        try:
-            snapshot = await request.app.state.graph.aget_state(config)
-        except Exception:
-            logger.exception("Query state lookup failed (thread_id=%s)", thread_id)
-            raise HTTPException(status_code=500, detail="Unable to read query state") from None
+        return await _read_query_response(request.app, str(thread_id))
 
-        if not snapshot.values:
-            if job is None:
-                raise HTTPException(status_code=404, detail="Query not found")
-            task = job.get("task")
-            running = task is not None and not task.done()
-            error = job.get("error")
-            return QueryResponse(
-                thread_id=thread_key,
-                status="failed" if error or not running else "running",
-                db_id=job["db_id"],
-                question=job["question"],
-                error=error or (None if running else "Query did not produce a checkpoint"),
+    @app.get(
+        "/api/v1/query/{thread_id}/events",
+        tags=["query"],
+        summary="Stream query progress and results using Server-Sent Events",
+    )
+    async def stream_query_events(thread_id: UUID, request: Request) -> EventSourceResponse:
+        """Replay buffered query events, then stream live events until the query terminates."""
+        cursor = _last_event_id(request)
+        thread_key = str(thread_id)
+        current = await _read_query_response(request.app, thread_key)
+        event_stream = request.app.state.query_events.get(thread_key)
+        if event_stream is None:
+            event_stream = _get_event_stream(request.app, thread_key)
+            terminal = current.status not in {"running", "awaiting_approval"}
+            await event_stream.publish(
+                "query.snapshot",
+                current.model_dump(mode="json"),
+                terminal=terminal,
             )
 
-        task = job.get("task") if job else None
-        running = task is not None and not task.done()
-        response = _query_response(
-            thread_key,
-            snapshot.values,
-            interrupts=_snapshot_interrupts(snapshot),
-            next_nodes=snapshot.next,
-            running=running,
+        return EventSourceResponse(
+            _sse_event_generator(request, thread_key, event_stream, cursor),
+            ping=15,
+            send_timeout=30,
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
-        if job and job.get("error"):
-            response = response.model_copy(update={"status": "failed", "error": job["error"]})
-        return response
 
     @app.post(
         "/api/v1/query/{thread_id}/approval",
@@ -413,6 +651,21 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
                     detail="Approval does not match the pending SQL on this thread",
                 )
 
+            event_stream = request.app.state.query_events.get(thread_key)
+            if event_stream is None:
+                event_stream = _get_event_stream(request.app, thread_key)
+                current = _query_response(
+                    thread_key,
+                    state,
+                    interrupts=_snapshot_interrupts(snapshot),
+                    next_nodes=snapshot.next,
+                )
+                await event_stream.publish("query.snapshot", current.model_dump(mode="json"))
+            await event_stream.publish(
+                "approval.decision_submitted",
+                {"thread_id": thread_key, "decision": payload.decision},
+            )
+
             job = {
                 "db_id": state.get("db_id", ""),
                 "question": state.get("user_query") or state.get("rewritten_query", ""),
@@ -434,6 +687,16 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
                 )
             except Exception:
                 request.app.state.query_jobs.pop(thread_key, None)
+                failed = QueryResponse(
+                    thread_id=thread_key,
+                    status="failed",
+                    db_id=job["db_id"],
+                    question=job["question"],
+                    error="Query service is unavailable",
+                )
+                await event_stream.publish(
+                    "query.failed", failed.model_dump(mode="json"), terminal=True
+                )
                 logger.exception("Could not resume query (thread_id=%s)", thread_id)
                 raise HTTPException(
                     status_code=503, detail="Query service is unavailable"
@@ -441,6 +704,7 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
 
             job["task"] = task
             response.headers["Location"] = f"/api/v1/query/{thread_key}"
+            response.headers["Link"] = f'</api/v1/query/{thread_key}/events>; rel="events"'
             return QueryResponse(
                 thread_id=thread_key,
                 status="running",

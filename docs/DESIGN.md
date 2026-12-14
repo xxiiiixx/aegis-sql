@@ -165,24 +165,29 @@ SQL_WRITE_ENABLED_DB_IDS=customer_db,inventory_db
 | PostgreSQL + pgvector | Checkpoint、Store 与可选向量检索 |
 | Pydantic Settings | .env / 环境变量配置 |
 | FastAPI / Uvicorn | 应用工厂、lifespan、进程级 Graph / Memory 初始化、GET /health 已实现 |
-| sse-starlette | 已声明依赖，SSE 事件接口尚未实现 |
+| sse-starlette | FastAPI 查询进度 SSE：节点生命周期、审批等待/决定、终态事件与断线重放 |
 | Langfuse | 已声明依赖，当前没有接入 Trace |
 
 配置统一从 config.py::get_settings() 读取。Embedding Key 默认空字符串；配置不齐时不启用向量 Embedding。
 
-`uv run aegis-sql` 通过 `__init__.py::main()` 启动 Uvicorn，并使用工厂模式加载 `aegis_sql.api.app:create_app`。默认监听 `127.0.0.1:8000`；服务启动前要求配置 `LLM_API_KEY` 并成功打开 PostgreSQL 连接池。当前提供异步 `POST /api/v1/query`、持久化状态查询 `GET /api/v1/query/{thread_id}` 和审批恢复 `POST /api/v1/query/{thread_id}/approval`。查询与审批恢复都在当前进程的后台任务中调用 LangGraph，状态读取通过 Checkpointer 的 `aget_state()` 完成。待审批状态可在服务重启后通过持久化 checkpoint 恢复；普通运行中任务不会自动恢复。服务默认监听回环地址且没有身份认证，不应直接暴露到不可信网络。
+`uv run aegis-sql` 通过 `__init__.py::main()` 启动 Uvicorn，并使用工厂模式加载 `aegis_sql.api.app:create_app`。默认监听 `127.0.0.1:8000`；服务启动前要求配置 `LLM_API_KEY` 并成功打开 PostgreSQL 连接池。当前提供异步 `POST /api/v1/query`、持久化状态查询 `GET /api/v1/query/{thread_id}`、SSE 事件流 `GET /api/v1/query/{thread_id}/events` 和审批恢复 `POST /api/v1/query/{thread_id}/approval`。查询与审批恢复都在当前进程的后台任务中调用 LangGraph 的 `astream_events(version="v2")`；状态读取通过 Checkpointer 的 `aget_state()` 完成。待审批状态可在服务重启后通过持久化 checkpoint 恢复；普通运行中任务不会自动恢复。SSE 事件历史仅在当前进程内保留，服务重启或游标过期时以 checkpoint 当前状态发送 resync 快照，不承诺跨重启重放完整事件历史。服务默认监听回环地址且没有身份认证，不应直接暴露到不可信网络。
 
 ### 5.1 HTTP API
 
 | Method | Path | 行为 |
 |---|---|---|
-| POST | `/api/v1/query` | 校验 db_id 与数据库文件，创建独立 thread_id，启动后台 `graph.ainvoke()`，立即返回 202、thread_id 和状态地址 |
+| POST | `/api/v1/query` | 校验 db_id 与数据库文件，创建独立 thread_id，启动后台 `graph.astream_events(version="v2")`，立即返回 202、thread_id 和状态地址 |
 | GET | `/api/v1/query/{thread_id}` | 通过 Checkpointer 读取状态；执行中返回 `running`，图内审批中断返回 `awaiting_approval`，拒绝后返回 `rejected` |
+| GET | `/api/v1/query/{thread_id}/events` | SSE 实时推送查询、Graph 节点、审批和终态事件；支持 `Last-Event-ID` 重放及 checkpoint 快照 resync |
 | POST | `/api/v1/query/{thread_id}/approval` | 校验当前中断 payload 的 thread_id / approval_id / SQL / db_id，接受 approve / reject 并通过 `Command(resume=...)` 恢复图；返回 202 |
 
 请求字段为 `db_id`、`question` 和可选 `evidence`。请求模型拒绝额外字段，调用方不能传入或伪造 AgentState / HITL 审批状态。未知数据库返回 404，非法输入返回 422。
 
-POST 查询接口创建当前服务进程内的 asyncio 后台任务并立即返回 202；GET 轮询 Checkpointer 快照，首次 checkpoint 写入前从进程内任务登记表返回 running。任务完成后以 PostgreSQL checkpoint 为准；写操作中断返回 awaiting_approval。审批 POST 只接受当前 thread 的待审批 ID 和 approve / reject 决策，并创建后台 Graph resume 任务；重复审批、错误 ID、非待审批状态或跨 thread 请求返回 409（不存在的 thread 返回 404）。服务关闭时会取消仍在运行的任务；已持久化的审批中断可在重启后恢复，普通运行中任务不会自动恢复。本阶段没有外部任务队列、SSE 或身份认证。服务默认只监听 `127.0.0.1`。
+POST 查询接口创建当前服务进程内的 asyncio 后台任务并立即返回 202；GET 状态接口读取 Checkpointer 快照，首次 checkpoint 写入前从进程内任务登记表返回 running。Graph 通过 `astream_events(version="v2")` 驱动后台任务，API 只转发白名单节点名与筛选后的公开字段，不暴露完整 AgentState、Schema Catalog 或内部 Prompt。SSE 事件包含 `query.started`、`graph.node.started`、`graph.node.completed`、`approval.required`、`approval.decision_submitted` 以及 `query.completed / query.rejected / query.failed`。审批等待不是终态：事件流保持打开，审批恢复后继续推送；批准后 Graph 仍按原有路径回 Guard 复核。
+
+每个 thread 的事件 ID 从 1 递增，进程内保留最近 256 条事件；`Last-Event-ID` 用于重放尚在缓冲区内的后续事件。游标超出保留范围或服务重启导致事件历史丢失时，发送 `query.resync` 和当前 Checkpointer 快照，再继续接收新事件。事件历史不写入 PostgreSQL，因此不承诺跨重启重放完整节点历史；持久化 checkpoint 仍是查询状态的权威来源。当前提供节点级进度，不提供 LLM Token 级流式输出，因为现有节点的模型调用仍使用一次性 `ainvoke()`。SSE 使用 `sse-starlette`，无需额外数据库表或任务队列。
+
+审批 POST 只接受当前 thread 的待审批 ID 和 approve / reject 决策，并创建后台 Graph resume 任务；重复审批、错误 ID、非待审批状态或跨 thread 请求返回 409（不存在的 thread 返回 404）。服务关闭时会取消仍在运行的任务；已持久化的审批中断可在重启后恢复，普通运行中任务不会自动恢复。服务默认只监听 `127.0.0.1`，没有身份认证，不应直接暴露到不可信网络。
 
 ## 6. 测试与评测
 
@@ -225,10 +230,9 @@ uv run pytest -q  # 所有测试；缺少资源时按测试级 skipif 跳过
 
 后续可按优先级逐步增加：
 
-1. **FastAPI API 扩展**：应用入口、lifespan、查询提交、Checkpointer 状态查询和 HITL 审批恢复 API 已实现；下一步补充 SSE 事件协议与流式推送。
-2. **SSE**：向客户端推送节点状态、Token 与最终结果。
-3. **可观测性**：将 LangGraph trace 接入 Langfuse。
-4. **前端**：Next.js 展示会话、SQL、结果、图表和 HITL 交互。
-5. **历史回溯**：在持久化 Checkpointer 已接入服务后，再设计安全的状态历史查询与分叉接口。
+1. **FastAPI API**：应用入口、lifespan、查询提交、Checkpointer 状态查询、HITL 审批恢复和节点级 SSE 事件流已实现。
+2. **可观测性**：将 LangGraph trace 接入 Langfuse；如确有前端实时打字需求，再评估 LLM Token 级流式输出。
+3. **前端**：Next.js 展示会话、SQL、结果、图表、节点进度和 HITL 交互。
+4. **历史回溯**：在持久化 Checkpointer 已接入服务后，再设计安全的状态历史查询与分叉接口。
 
 这些是 Roadmap，不代表当前仓库已有对应模块。任务优先级与已知缺陷统一维护在 TODO.md。

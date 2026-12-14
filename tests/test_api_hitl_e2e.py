@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from contextlib import asynccontextmanager
@@ -138,6 +139,59 @@ def _submit_delete(client: TestClient, db_id: str) -> tuple[str, dict]:
     accepted = response.json()
     assert accepted["status"] == "running"
     return accepted["thread_id"], accepted
+
+
+def _next_sse_event(lines):
+    fields = {}
+    for line in lines:
+        if line.startswith("id: "):
+            fields["id"] = line[4:]
+        elif line.startswith("event: "):
+            fields["event"] = line[7:]
+        elif line.startswith("data: "):
+            fields["data"] = json.loads(line[6:])
+        elif not line and fields:
+            return fields
+    pytest.fail("SSE stream ended before the expected event")
+
+
+def test_sse_stream_continues_across_approval_resume(hitl_api):
+    """The event stream stays open at HITL and continues after the approval decision."""
+    with TestClient(hitl_api.app) as client:
+        thread_id, _accepted = _submit_delete(client, hitl_api.db_id)
+        pending = _wait_for_status(client, thread_id, "awaiting_approval")
+        approval = pending["approval"]
+
+        with client.stream(
+            "GET",
+            f"/api/v1/query/{thread_id}/events",
+            timeout=5,
+        ) as response:
+            assert response.status_code == 200
+            lines = iter(response.iter_lines())
+            seen = []
+            while True:
+                event = _next_sse_event(lines)
+                seen.append(event["event"])
+                if event["event"] == "approval.required":
+                    assert event["data"]["approval"]["approval_id"] == approval["approval_id"]
+                    break
+
+            decision = client.post(
+                f"/api/v1/query/{thread_id}/approval",
+                json={"approval_id": approval["approval_id"], "decision": "approve"},
+            )
+            assert decision.status_code == 202, decision.text
+
+            while True:
+                event = _next_sse_event(lines)
+                seen.append(event["event"])
+                if event["event"] == "query.completed":
+                    assert event["data"]["status"] == "completed"
+                    break
+
+        assert "approval.decision_submitted" in seen
+        assert _school_count(hitl_api.db_file) == 0
 
 
 def test_http_approval_resumes_real_graph_and_deletes_sqlite_rows(hitl_api):
