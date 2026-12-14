@@ -23,7 +23,7 @@ AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究�
 | Insight | LLM 生成文字摘要；按结果形状生成简单 ECharts 柱状图配置 | 工作台展示摘要和图表配置 JSON；尚未接入 ECharts 渲染 |
 | 持久化 | open_memory() 封装共享 PostgreSQL 连接池、AsyncPostgresSaver 与 AsyncPostgresStore | 已由 FastAPI lifespan 在进程级统一管理 |
 | Web 服务入口 | FastAPI create_app()、lifespan、共享 LLM / Graph 初始化、查询 / 状态 / SSE / 审批 API | 启动要求 LLM_API_KEY 与 PostgreSQL 可用；没有身份认证，不应暴露到不可信网络 |
-| 前端 | Next.js App Router + TypeScript 单页工作台；查询提交、SSE 进度、SQL / 结果展示、HITL 决策与 Thread 恢复 | 本地依赖、TypeScript 和 production build 已验证；无登录、数据库发现和图表渲染 |
+| 前端 | Next.js App Router + TypeScript 单页工作台；数据库发现、查询提交、SSE 进度、SQL / 结果展示、HITL 决策与 Thread 恢复 | 无登录和图表渲染 |
 | 评测 | BIRD EX 跑批、Schema Recall 脚本、G0–G3 配置 | 评测结果需结合配置、样本和运行方差解释 |
 
 ## 3. 当前代码架构
@@ -179,6 +179,7 @@ SQL_WRITE_ENABLED_DB_IDS=customer_db,inventory_db
 | Method | Path | 行为 |
 |---|---|---|
 | POST | `/api/v1/query` | 校验 db_id 与数据库文件，创建独立 thread_id，启动后台 `graph.astream_events(version="v2")`，立即返回 202、thread_id 和状态地址 |
+| GET | `/api/v1/databases` | 扫描配置的数据集目录，返回具有匹配 SQLite 文件的数据库 ID 列表 |
 | GET | `/api/v1/query/{thread_id}` | 通过 Checkpointer 读取状态；执行中返回 `running`，图内审批中断返回 `awaiting_approval`，拒绝后返回 `rejected` |
 | GET | `/api/v1/query/{thread_id}/events` | SSE 实时推送查询、Graph 节点、审批和终态事件；支持 `Last-Event-ID` 重放及 checkpoint 快照 resync |
 | POST | `/api/v1/query/{thread_id}/approval` | 校验当前中断 payload 的 thread_id / approval_id / SQL / db_id，接受 approve / reject 并通过 `Command(resume=...)` 恢复图；返回 202 |
@@ -202,7 +203,7 @@ POST 查询接口创建当前服务进程内的 asyncio 后台任务并立即返
 - `src/components/result-panel.tsx`：展示 SQL 结果表格、摘要和可选图表配置 JSON。
 - `src/lib/api.ts`：封装查询提交、状态读取和审批 API；`workbench-utils.mjs` 提供事件展示逻辑与 Node 内置测试。
 
-浏览器只访问 Next.js 同源的 `/api/*`。`next.config.ts` 使用 Rewrite 将请求（包括 SSE）转发到 `AEGIS_API_BASE_URL`，默认是 `http://127.0.0.1:8000`，因此开发环境不需要额外开放 FastAPI CORS。数据库 ID 由用户手动输入，因为当前后端没有数据库发现 API。
+浏览器只访问 Next.js 同源的 `/api/*`。`next.config.ts` 使用 Rewrite 将请求（包括 SSE）转发到 `AEGIS_API_BASE_URL`，默认是 `http://127.0.0.1:8000`，因此开发环境不需要额外开放 FastAPI CORS。工作台通过 `GET /api/v1/databases` 获取数据库 ID；后端扫描 `AEGIS_DATA_DIR/minidev/MINIDEV/dev_databases/` 下符合命名规则且存在同名 `.sqlite` 文件的目录，包含 BIRD 与自定义 SQLite 数据库。目录不存在时返回空列表，不会打开或修改数据库内容；前端用下拉框选择数据库，加载失败时提供错误提示和重试。
 
 新查询先调用 `POST /api/v1/query` 获取服务端生成的 thread_id，再连接 `GET /api/v1/query/{thread_id}/events`。浏览器 EventSource 自动携带 `Last-Event-ID`；界面处理 `query.snapshot` / `query.resync`，并在 `query.completed`、`query.rejected`、`query.failed` 或 `query.interrupted` 后关闭连接。待审批状态不是终态，用户决定后复用同一事件流接收恢复执行结果。
 
