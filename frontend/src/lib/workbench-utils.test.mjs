@@ -34,6 +34,10 @@ test("describes approval and execution events without leaking internal state", (
     "写操作已进入人工审批，请核对 SQL。",
   );
   assert.equal(
+    describeQueryEvent("query.snapshot"),
+    "已从服务端恢复当前查询状态。",
+  );
+  assert.equal(
     describeQueryEvent("graph.node.completed", {
       node: "execute",
       result: { row_count: 4 },
