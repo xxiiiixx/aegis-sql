@@ -19,7 +19,7 @@ AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究�
 | SQL Guard | SELECT 直接通过；DML 与 CREATE / DROP / ALTER TABLE 需要审批；ATTACH / DETACH / PRAGMA 等硬拒绝 | Selector 与 Guard 均使用完整 Schema Catalog；查询及写入目标表/列均在执行前校验 |
 | SQLite 执行 | SELECT 使用 mode=ro；审批写入使用 mode=rw、事务、超时 Progress Handler 与 SQLite Authorizer | 写入仅对 SQL_WRITE_ENABLED_DB_IDS 中的非 BIRD 数据库开放；MCP 仍只暴露只读执行工具 |
 | 自愈 | 执行失败后 Reflection，随后固定回到 Guard | 执行成功但返回零行时作为合法结果进入 Insight |
-| HITL | 图内 interrupt()；审批 ID 绑定 thread_id / SQL / db_id；HTTP approve / reject 通过 Command(resume=...) 恢复，批准后回 Guard 复核 | 无身份认证与 UI；BIRD 与危险操作始终拒绝 |
+| HITL | 图内 interrupt()；审批 ID 绑定 thread_id / SQL / db_id；HTTP approve / reject 通过 Command(resume=...) 恢复，批准后回 Guard 复核 | 已有本地工作台审批 UI，但无身份认证；BIRD 与危险操作始终拒绝 |
 | Insight | LLM 生成文字摘要；按结果形状生成简单 ECharts 柱状图配置 | 工作台展示摘要和图表配置 JSON；尚未接入 ECharts 渲染 |
 | 持久化 | open_memory() 封装共享 PostgreSQL 连接池、AsyncPostgresSaver 与 AsyncPostgresStore | 已由 FastAPI lifespan 在进程级统一管理 |
 | Web 服务入口 | FastAPI create_app()、lifespan、共享 LLM / Graph 初始化、查询 / 状态 / SSE / 审批 API | 启动要求 LLM_API_KEY 与 PostgreSQL 可用；没有身份认证，不应暴露到不可信网络 |
@@ -208,7 +208,7 @@ POST 查询接口创建当前服务进程内的 asyncio 后台任务并立即返
 
 最近查询列表只在浏览器 localStorage 保存 thread_id、db_id、问题和状态摘要；查询状态与结果仍以服务端 PostgreSQL Checkpointer 为准。前端不连接 SQLite、不提交 SQL、不自行判断 SQL 是否安全。身份认证未实现，因此前后端都只适合本地可信开发环境。
 
-运行要求 Node.js 20.9+；首次配置前端时，在 `frontend/` 执行 `cp .env.example .env.local` 和 `npm ci`，再执行 `npm run dev`。`frontend/package-lock.json` 已纳入版本控制，新环境使用 `npm ci` 按锁文件安装依赖。前端依赖、TypeScript 检查与 production build 已在本地验证；可从仓库根目录执行 `python3 scripts/dev.py` 同时启动 API 与 Web。脚本分别在仓库根目录和 `frontend/` 启动服务，Ctrl+C 或任一服务退出时会清理两个进程组及其子进程，不会自动安装依赖。
+运行要求 Node.js 20.9+；首次配置前端时，在 `frontend/` 执行 `cp .env.example .env.local` 和 `npm ci`，再执行 `npm run dev`。`frontend/package-lock.json` 已纳入版本控制，新环境使用 `npm ci` 按锁文件安装依赖。前端依赖、TypeScript 检查与 production build 已在本地验证；可从仓库根目录执行 `python3 scripts/dev.py` 同时启动 API 与 Web。脚本分别在仓库根目录和 `frontend/` 启动服务，Ctrl+C 或任一服务退出时会清理两个进程组及其子进程，不会运行 `npm install` / `npm ci`；Python 环境仍由 `uv run` 按项目配置管理。
 
 ## 6. 测试与评测
 
