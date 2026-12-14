@@ -2,7 +2,7 @@
 
 AegisSQL 是一个基于 LangGraph 的 Text-to-SQL 研究原型：将自然语言问题转换为 SQLite SQL，并通过 Schema 检索、SQL 安全检查、只读查询或审批写入和错误自愈生成结果摘要。当前主要以 BIRD Mini-Dev 作为开发与评测数据集，BIRD 数据库始终只读。
 
-> **项目状态：研究原型，尚不是可直接部署的 Web 产品。** 当前有 LangGraph Agent、RAG、SQLite MCP 工具、PostgreSQL 记忆封装和评测脚本；FastAPI 应用入口、资源生命周期管理和 `GET /health` 已实现，查询 API、SSE、审批 API 和前端尚未实现。
+> **项目状态：研究原型，尚不是可直接部署的 Web 产品。** 当前有 LangGraph Agent、RAG、SQLite MCP 工具、PostgreSQL 记忆封装和评测脚本；FastAPI 应用入口、资源生命周期管理、`GET /health`、查询 API 和 Checkpointer 状态查询已实现；SSE、审批 HTTP API 和前端尚未实现。
 
 ## 已实现能力
 
@@ -13,7 +13,7 @@ AegisSQL 是一个基于 LangGraph 的 Text-to-SQL 研究原型：将自然语�
 - **Graph-level HITL**：LangGraph interrupt() / Command(resume=...) 节点机制已存在，但目前没有 HTTP API 或 UI 来承接用户审批。
 - **Evaluation**：BIRD Mini-Dev EX 跑批和 Schema Recall 评测脚本。
 - **Persistence**：open_memory() 封装 PostgreSQL Checkpointer 与 Store；是否启用向量索引取决于 Embedding 配置。
-- **Service Bootstrap**：FastAPI lifespan 在进程启动时创建共享 LLM、PostgreSQL Checkpointer / Store 和 LangGraph，退出时关闭连接池；`GET /health` 提供存活检查。
+- **Service Bootstrap**：FastAPI lifespan 在进程启动时创建共享 LLM、PostgreSQL Checkpointer / Store 和 LangGraph，退出时关闭连接池；提供 `GET /health`、`POST /api/v1/query` 和 `GET /api/v1/query/{thread_id}`。
 
 ## 当前架构
 
@@ -55,7 +55,7 @@ aegis-sql/
 │   └── recall_eval.py            # Schema Recall 评测
 ├── src/aegis_sql/
 │   ├── api/
-│   │   └── app.py                # FastAPI app factory、lifespan 与健康检查
+│   │   └── app.py                # FastAPI app factory、lifespan、查询与状态路由
 │   ├── config.py                 # Pydantic Settings 配置入口
 │   ├── graph/                    # LangGraph 状态、节点、路由与子图
 │   ├── guardrails/               # SQLGlot AST 检查
@@ -114,6 +114,20 @@ uv run aegis-sql
 curl http://127.0.0.1:8000/health
 ~~~
 
+提交一次自然语言查询（`db_id` 必须是 `AEGIS_DATA_DIR/minidev/MINIDEV/dev_databases/` 下已存在的数据库）：
+
+~~~bash
+curl -X POST http://127.0.0.1:8000/api/v1/query \
+  -H "Content-Type: application/json" \
+  -d '{"db_id":"california_schools","question":"How many schools are there?"}'
+~~~
+
+`POST` 立即返回 HTTP 202、`status: "running"` 和服务端生成的 `thread_id`（同时在 `Location` 响应头提供状态地址）。随后轮询该 ID 获取 SQL、执行结果、摘要和最新状态：
+
+~~~bash
+curl http://127.0.0.1:8000/api/v1/query/<thread_id>
+~~~
+
 运行静态检查和单元测试：
 
 ~~~bash
@@ -140,7 +154,7 @@ MCP Server 使用 stdio 传输，可由兼容的 MCP Host 启动：
 uv run python -m aegis_sql.mcp_server.sqlite_server
 ~~~
 
-`uv run aegis-sql` 现在会启动 FastAPI 服务。当前只提供存活检查 `GET /health`；查询、任务状态、SSE 和 HITL 审批路由仍未实现。服务启动时要求配置 `LLM_API_KEY` 并能够连接 PostgreSQL。
+`uv run aegis-sql` 会启动 FastAPI 服务。除 `GET /health` 外，当前提供异步查询提交 `POST /api/v1/query` 和 Checkpointer 状态查询 `GET /api/v1/query/{thread_id}`。查询任务在当前服务进程的后台运行，图状态由 PostgreSQL Checkpointer 持久化；服务重启不会自动恢复尚未完成的后台任务。写操作若触发图内 HITL，会返回 `awaiting_approval`，但 HTTP 审批/恢复接口尚未实现。服务启动时要求配置 `LLM_API_KEY` 并能够连接 PostgreSQL；服务默认只监听本机回环地址，尚未提供身份认证。
 
 ## 安全边界
 

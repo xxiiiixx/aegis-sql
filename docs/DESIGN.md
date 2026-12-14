@@ -6,7 +6,7 @@
 
 AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究原型。它将自然语言问题转换成 SQLite SQL，并通过 Schema 检索、SQL 生成、静态安全检查、只读查询或审批写入、自愈和结果摘要形成一条可测试的 Agent 流程。
 
-当前重点是验证 Agent 与检索/执行算法，不是已经完成的企业级 Web 产品。FastAPI 应用入口、资源生命周期和健康检查已实现；查询 API、SSE、审批 API、Langfuse 和 Next.js 仍属于后续规划。
+当前重点是验证 Agent 与检索/执行算法，不是已经完成的企业级 Web 产品。FastAPI 应用入口、资源生命周期、健康检查、异步查询提交和 Checkpointer 状态查询已实现；SSE、审批 API、Langfuse 和 Next.js 仍属于后续规划。
 
 ## 2. 当前实现状态
 
@@ -22,7 +22,7 @@ AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究�
 | HITL | 图内 interrupt()；写操作审批绑定 SQL / db_id，批准后回 Guard 复核 | 没有 FastAPI resume 接口或 UI；BIRD 与危险操作始终拒绝 |
 | Insight | LLM 生成文字摘要；按结果形状生成简单 ECharts 柱状图配置 | 没有前端负责渲染 |
 | 持久化 | open_memory() 封装共享 PostgreSQL 连接池、AsyncPostgresSaver 与 AsyncPostgresStore | 已由 FastAPI lifespan 在进程级统一管理 |
-| Web 服务入口 | FastAPI create_app()、lifespan、共享 LLM / Graph 初始化、GET /health | 启动要求 LLM_API_KEY 与 PostgreSQL 可用；目前没有查询、任务、SSE 或审批路由 |
+| Web 服务入口 | FastAPI create_app()、lifespan、共享 LLM / Graph 初始化、GET /health、POST /api/v1/query、GET /api/v1/query/{thread_id} | 启动要求 LLM_API_KEY 与 PostgreSQL 可用；查询与 Checkpointer 状态路由已实现，SSE 和审批 HTTP 路由尚未实现 |
 | 评测 | BIRD EX 跑批、Schema Recall 脚本、G0–G3 配置 | 评测结果需结合配置、样本和运行方差解释 |
 | 前端 | 尚未实现 | Next.js 工作台与交互尚未实现 |
 
@@ -33,7 +33,7 @@ AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究�
 ~~~text
 src/aegis_sql/
 ├── api/
-│   └── app.py                # FastAPI app factory、lifespan 与健康检查
+│   └── app.py                # FastAPI app factory、lifespan、查询与状态路由
 ├── config.py                 # 统一运行配置
 ├── graph/
 │   ├── builder.py             # build_graph()：唯一主图编译入口
@@ -171,7 +171,18 @@ SQL_WRITE_ENABLED_DB_IDS=customer_db,inventory_db
 
 配置统一从 config.py::get_settings() 读取。Embedding Key 默认空字符串；配置不齐时不启用向量 Embedding。
 
-`uv run aegis-sql` 通过 `__init__.py::main()` 启动 Uvicorn，并使用工厂模式加载 `aegis_sql.api.app:create_app`。默认监听 `127.0.0.1:8000`；服务启动前要求配置 `LLM_API_KEY` 并成功打开 PostgreSQL 连接池。当前 `GET /health` 是存活检查，不代表已实现查询或审批 API。
+`uv run aegis-sql` 通过 `__init__.py::main()` 启动 Uvicorn，并使用工厂模式加载 `aegis_sql.api.app:create_app`。默认监听 `127.0.0.1:8000`；服务启动前要求配置 `LLM_API_KEY` 并成功打开 PostgreSQL 连接池。当前提供异步 `POST /api/v1/query` 和持久化状态查询 `GET /api/v1/query/{thread_id}`。每次提交由服务端生成独立 UUID thread_id，立即返回 202，再由当前进程中的后台任务调用现有 LangGraph；状态读取通过 Checkpointer 的 `aget_state()` 完成。写操作触发 interrupt 时返回 `awaiting_approval` 与待审批信息，但本阶段不提供 HTTP 批准/恢复接口。服务默认监听回环地址且没有身份认证，不应直接暴露到不可信网络。
+
+### 5.1 HTTP API
+
+| Method | Path | 行为 |
+|---|---|---|
+| POST | `/api/v1/query` | 校验 db_id 与数据库文件，创建独立 thread_id，启动后台 `graph.ainvoke()`，立即返回 202、thread_id 和状态地址 |
+| GET | `/api/v1/query/{thread_id}` | 通过 Checkpointer 读取状态；执行中返回 `running`，图内审批中断返回 `awaiting_approval` |
+
+请求字段为 `db_id`、`question` 和可选 `evidence`。请求模型拒绝额外字段，调用方不能传入或伪造 AgentState / HITL 审批状态。未知数据库返回 404，非法输入返回 422。
+
+POST 创建当前服务进程内的 asyncio 后台任务并立即返回 202；GET 轮询 Checkpointer 快照，首次 checkpoint 写入前从进程内任务登记表返回 running。任务完成后以 PostgreSQL checkpoint 为准；写操作中断返回 awaiting_approval。服务关闭时会取消仍在运行的任务，但不会在重启后自动恢复它们。本阶段没有外部任务队列、SSE、HTTP 审批恢复或身份认证。服务默认只监听 `127.0.0.1`。
 
 ## 6. 测试与评测
 
@@ -201,7 +212,7 @@ GitHub Actions 对 Python 3.12 执行锁定依赖安装、Ruff 和 pytest。需�
 
 后续可按优先级逐步增加：
 
-1. **FastAPI API 扩展**：应用入口、lifespan、共享 Graph / Memory 和 `GET /health` 已实现；下一步提供查询、任务状态与审批恢复接口。
+1. **FastAPI API 扩展**：应用入口、lifespan、查询提交和 Checkpointer 状态查询已实现；下一步补充审批详情、批准/拒绝与 Graph resume API。
 2. **SSE**：向客户端推送节点状态、Token 与最终结果。
 3. **可观测性**：将 LangGraph trace 接入 Langfuse。
 4. **前端**：Next.js 展示会话、SQL、结果、图表和 HITL 交互。
