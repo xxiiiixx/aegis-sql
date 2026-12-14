@@ -40,7 +40,7 @@
 
 - [x] FastAPI 应用入口与 lifespan：统一创建/关闭连接池、Checkpointer、Store 和 Graph；提供 GET /health。
 - [x] 查询 API：POST /api/v1/query 调用现有 LangGraph；GET /api/v1/query/{thread_id} 读取 Checkpointer 状态。
-- [ ] SSE 事件协议与流式推送。
+- [x] **SSE 事件协议与流式推送**：新增 `GET /api/v1/query/{thread_id}/events`，通过 LangGraph `astream_events(version="v2")` 推送节点开始/完成、审批等待/决定和查询终态；支持 `Last-Event-ID` 重放、256 条进程内事件缓冲及 checkpoint 快照 resync。审批等待期间保持连接，恢复后继续推送；不改变现有 HITL 安全校验。当前为节点级事件，不包含 LLM Token 级流式输出。
 - [x] 审批详情、批准/拒绝与 Graph resume API（PR #21，已合并）。
 - [ ] Langfuse Trace 接入。
 - [ ] Next.js 工作台：会话、SQL、结果表格、图表和审批交互。
