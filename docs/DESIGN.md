@@ -91,7 +91,7 @@ flowchart TD
 说明：
 
 1. build_graph(checkpointer, store, llm=...) 编译主图；传入 llm 才启用 SQL 生成与执行链路。
-2. eval_mode=True 会关闭 Guard 的 LIMIT 注入并放宽执行行数；但当前 Selector 自己仍使用默认 LIMIT，这是已知缺陷，见 TODO.md。
+2. eval_mode=True 会同时关闭 Selector 与 Guard 的 LIMIT 注入，并放宽执行行数；显式 limit=0 仍表示返回零行。
 3. route_after_execute() 根据 exec_error / ok 判断执行是否成功；ok=True 的零行结果进入 Insight，不触发 Reflection。
 4. Reflection 后固定回到 Guard，避免修正后的 SQL 绕过安全检查。
 
@@ -197,7 +197,7 @@ GitHub Actions 对 Python 3.12 执行锁定依赖安装、Ruff 和 pytest。需�
 
 实验记录保留运行时配置和限制；由于原始报告目录 evals/reports/ 被 .gitignore 排除，归档中的数字是从历史开发记录整理的摘要。对外发布或比较算法前，应使用固定 commit、数据集版本和配置重新运行，并保存原始报告。
 
-## 7. 目标架构（未实现）
+## 7. 后续路线图
 
 后续可按优先级逐步增加：
 
