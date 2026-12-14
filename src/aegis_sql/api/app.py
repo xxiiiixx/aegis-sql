@@ -313,7 +313,7 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
             )
 
         task = job.get("task") if job else None
-        running = task is not None and not task.done()
+        running = task is not None and not task.done() and bool(snapshot.next)
         response = _query_response(
             thread_key,
             snapshot.values,
