@@ -425,7 +425,11 @@ export function Workbench() {
           {databasesError ? (
             <div className="database-load-error" role="alert">
               <p>数据库列表加载失败：{databasesError}</p>
-              <button type="button" onClick={() => void loadDatabases()}>
+              <button
+                type="button"
+                onClick={() => void loadDatabases()}
+                disabled={databasesLoading}
+              >
                 重试
               </button>
             </div>
