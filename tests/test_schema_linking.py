@@ -118,6 +118,8 @@ def test_render_contains_table_fk_and_hints():
     assert "frpm.County Name in ['Los Angeles']" in text
 
 
+@pytest.mark.integration
+@pytest.mark.bird
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 async def test_subgraph_links_schema_offline():
     """无 store 时子图应退化为 BM25，仍能产出 linked_schema 与 debug。"""
@@ -132,6 +134,8 @@ async def test_subgraph_links_schema_offline():
     assert out["schema_catalog"]["schools"]
 
 
+@pytest.mark.integration
+@pytest.mark.bird
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 async def test_main_graph_populates_linked_schema():
     """主图跑完应把 linked_schema / value_hints 写回 AgentState。"""
@@ -145,6 +149,10 @@ async def test_main_graph_populates_linked_schema():
     assert "School" in result["schema_catalog"]["schools"]
 
 
+@pytest.mark.integration
+@pytest.mark.bird
+@pytest.mark.postgres
+@pytest.mark.pgvector
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 @pytest.mark.skipif(not _pg_up(), reason="本地 PostgreSQL 未启动")
 async def test_subgraph_uses_vector_when_store_present():
