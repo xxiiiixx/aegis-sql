@@ -55,7 +55,7 @@ aegis-sql/
 │   └── recall_eval.py            # Schema Recall 评测
 ├── src/aegis_sql/
 │   ├── api/
-│   │   └── app.py                # FastAPI app factory、lifespan、查询与状态路由
+│   │   └── app.py                # FastAPI app factory、lifespan、查询、状态与审批路由
 │   ├── config.py                 # Pydantic Settings 配置入口
 │   ├── graph/                    # LangGraph 状态、节点、路由与子图
 │   ├── guardrails/               # SQLGlot AST 检查
