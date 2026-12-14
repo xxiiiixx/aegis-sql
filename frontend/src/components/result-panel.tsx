@@ -120,12 +120,6 @@ export function ResultPanel({ query }: ResultPanelProps) {
       {result?.truncated ? (
         <p className="panel-footnote">结果已截断；表格仅展示服务端返回的数据。</p>
       ) : null}
-      {query?.chart ? (
-        <details className="chart-details">
-          <summary>查看图表配置</summary>
-          <pre className="code-block"><code>{JSON.stringify(query.chart, null, 2)}</code></pre>
-        </details>
-      ) : null}
     </section>
   );
 }
