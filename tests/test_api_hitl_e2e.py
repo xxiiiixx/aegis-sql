@@ -15,8 +15,8 @@ from langgraph.checkpoint.memory import MemorySaver
 
 import aegis_sql.api.app as api_app
 import aegis_sql.graph.builder as graph_builder
-import aegis_sql.graph.nodes.generators as generators
-import aegis_sql.mcp_server.sqlite_server as sqlite_server
+from aegis_sql.graph.nodes import generators
+from aegis_sql.mcp_server import sqlite_server
 from aegis_sql.config import Settings
 
 
