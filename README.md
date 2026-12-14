@@ -2,7 +2,7 @@
 
 AegisSQL 是一个基于 LangGraph 的 Text-to-SQL 研究原型：将自然语言问题转换为 SQLite SQL，并通过 Schema 检索、SQL 安全检查、只读查询或审批写入和错误自愈生成结果摘要。当前主要以 BIRD Mini-Dev 作为开发与评测数据集，BIRD 数据库始终只读。
 
-> **项目状态：研究原型，尚不是可直接部署的 Web 产品。** 当前有 LangGraph Agent、RAG、SQLite MCP 工具、PostgreSQL 记忆封装和评测脚本；FastAPI 应用入口、资源生命周期管理、`GET /health`、查询 API 和 Checkpointer 状态查询已实现；SSE、审批 HTTP API 和前端尚未实现。
+> **项目状态：研究原型，尚不是可直接部署的 Web 产品。** 当前有 LangGraph Agent、RAG、SQLite MCP 工具、PostgreSQL 记忆封装和评测脚本；FastAPI 应用入口、资源生命周期管理、`GET /health`、异步查询、Checkpointer 状态查询和 HITL 审批/恢复 API 已实现；SSE、身份认证和前端尚未实现。
 
 ## 已实现能力
 
@@ -10,10 +10,10 @@ AegisSQL 是一个基于 LangGraph 的 Text-to-SQL 研究原型：将自然语�
 - **SQL Generation**：LangGraph Send 并行生成候选 SQL，并由 Selector 选择候选。
 - **SQL Guardrails**：SELECT 直接执行；DML 与普通表 DDL 需要 HITL 审批；ATTACH / DETACH / PRAGMA 等危险操作始终拒绝。
 - **Execution & Self-healing**：SELECT 走只读连接；审批写入只对显式授权的非 BIRD 数据库开放，并在事务中执行；超时中断、结果截断标记和执行错误自愈均保留。
-- **Graph-level HITL**：LangGraph interrupt() / Command(resume=...) 节点机制已存在，但目前没有 HTTP API 或 UI 来承接用户审批。
+- **Graph-level HITL**：通过 `POST /api/v1/query/{thread_id}/approval` 提交明确的 approve / reject 决策，服务端校验 checkpoint 中的 thread_id、approval_id、SQL 与 db_id 后使用 `Command(resume=...)` 恢复图；尚无 UI。
 - **Evaluation**：BIRD Mini-Dev EX 跑批和 Schema Recall 评测脚本。
 - **Persistence**：open_memory() 封装 PostgreSQL Checkpointer 与 Store；是否启用向量索引取决于 Embedding 配置。
-- **Service Bootstrap**：FastAPI lifespan 在进程启动时创建共享 LLM、PostgreSQL Checkpointer / Store 和 LangGraph，退出时关闭连接池；提供 `GET /health`、`POST /api/v1/query` 和 `GET /api/v1/query/{thread_id}`。
+- **Service Bootstrap**：FastAPI lifespan 在进程启动时创建共享 LLM、PostgreSQL Checkpointer / Store 和 LangGraph，退出时关闭连接池；提供 `GET /health`、`POST /api/v1/query`、`GET /api/v1/query/{thread_id}` 和 `POST /api/v1/query/{thread_id}/approval`。
 
 ## 当前架构
 
@@ -55,7 +55,7 @@ aegis-sql/
 │   └── recall_eval.py            # Schema Recall 评测
 ├── src/aegis_sql/
 │   ├── api/
-│   │   └── app.py                # FastAPI app factory、lifespan、查询与状态路由
+│   │   └── app.py                # FastAPI app factory、lifespan、查询、状态与审批路由
 │   ├── config.py                 # Pydantic Settings 配置入口
 │   ├── graph/                    # LangGraph 状态、节点、路由与子图
 │   ├── guardrails/               # SQLGlot AST 检查
@@ -128,6 +128,16 @@ curl -X POST http://127.0.0.1:8000/api/v1/query \
 curl http://127.0.0.1:8000/api/v1/query/<thread_id>
 ~~~
 
+如果状态为 `awaiting_approval`，先从状态响应的 `approval.approval_id` 读取审批 ID，再明确批准或拒绝。服务端不会接受客户端提交 SQL：
+
+~~~bash
+curl -X POST http://127.0.0.1:8000/api/v1/query/<thread_id>/approval \
+  -H "Content-Type: application/json" \
+  -d '{"approval_id":"<approval_id>","decision":"approve"}'
+~~~
+
+将 `decision` 改为 `reject` 可拒绝该操作。审批请求返回 HTTP 202，之后继续轮询同一个 thread_id；拒绝完成后状态为 `rejected`。
+
 运行静态检查和单元测试：
 
 ~~~bash
@@ -154,14 +164,14 @@ MCP Server 使用 stdio 传输，可由兼容的 MCP Host 启动：
 uv run python -m aegis_sql.mcp_server.sqlite_server
 ~~~
 
-`uv run aegis-sql` 会启动 FastAPI 服务。除 `GET /health` 外，当前提供异步查询提交 `POST /api/v1/query` 和 Checkpointer 状态查询 `GET /api/v1/query/{thread_id}`。查询任务在当前服务进程的后台运行，图状态由 PostgreSQL Checkpointer 持久化；服务重启不会自动恢复尚未完成的后台任务。写操作若触发图内 HITL，会返回 `awaiting_approval`，但 HTTP 审批/恢复接口尚未实现。服务启动时要求配置 `LLM_API_KEY` 并能够连接 PostgreSQL；服务默认只监听本机回环地址，尚未提供身份认证。
+`uv run aegis-sql` 会启动 FastAPI 服务。除 `GET /health` 外，当前提供异步查询提交 `POST /api/v1/query`、Checkpointer 状态查询 `GET /api/v1/query/{thread_id}`，以及审批恢复 `POST /api/v1/query/{thread_id}/approval`。查询任务在当前服务进程的后台运行，图状态由 PostgreSQL Checkpointer 持久化；服务重启不会自动恢复尚未完成的后台任务，但已持久化的待审批中断可以在服务重启后由审批接口恢复。服务启动时要求配置 `LLM_API_KEY` 并能够连接 PostgreSQL；服务默认只监听本机回环地址，尚未提供身份认证，不应暴露到不可信网络。
 
 ## 安全边界
 
 - SQL AST 层允许 SELECT 自动执行；INSERT / UPDATE / DELETE 与普通表 CREATE / DROP / ALTER TABLE 需要审批。
 - SELECT 始终使用 mode=ro；审批写入使用独立 mode=rw 事务通道，只允许 SQL_WRITE_ENABLED_DB_IDS 白名单中的非 BIRD 数据库。
 - BIRD 数据库始终只读。ATTACH / DETACH / PRAGMA / load_extension、临时表和未支持 DDL 始终拒绝。
-- 审批绑定具体 SQL 与 db_id，批准后重新经过 Guard；审批写入执行器不作为 MCP 工具暴露。当前仍没有 HTTP 审批 API 或 UI。
+- 审批 ID 绑定 thread_id、SQL 与 db_id；审批 API 只接受当前 Checkpointer 中待处理的 approval_id 和 approve / reject 决策，不接受客户端提交 SQL。批准后重新经过 Guard；审批写入执行器不作为 MCP 工具暴露。当前没有身份认证，服务仅适合本机回环访问；仍无前端审批 UI。
 
 配置示例：
 

@@ -31,7 +31,7 @@
 ## P1：测试与安全闭环
 
 - [x] **HITL 安全语义**：SELECT 直接只读执行；INSERT / UPDATE / DELETE 与普通表 CREATE / DROP / ALTER 仅在 SQL_WRITE_ENABLED_DB_IDS 白名单中的非 BIRD 数据库进入审批；批准后回 Guard 复核 SQL 与 db_id，再由独立事务执行器执行。BIRD、ATTACH / DETACH / PRAGMA、临时表及未支持 DDL 始终拒绝。
-- [ ] **HITL 服务接入**：审批 HTTP API 尚未实现。后续 API 必须绑定 task/thread、db_id、待审 SQL 和 approval_id；恢复时只接受明确的批准/拒绝结果，禁止客户端直接更新图状态，并继续经过 Guard 与 SQLite Authorizer。
+- [x] **HITL 服务接入**：`POST /api/v1/query/{thread_id}/approval` 只接受当前 Checkpointer 中的 thread_id、approval_id、db_id、待审 SQL 与操作类型全部匹配的中断；仅接收 approve / reject 决策，通过 `Command(resume=...)` 恢复，批准后继续经过 Guard 与 SQLite Authorizer，拒绝则结束且不执行 SQL。
 - [ ] **集成测试分层**：将不依赖 BIRD / PostgreSQL 的纯单元测试从模块级 skipif 中拆出；为 PostgreSQL + pgvector 和 BIRD 数据分别建立独立集成测试任务。
 - [ ] **端到端图测试**：使用 Mock LLM 覆盖生成 → Guard → 执行 → Reflection → 成功，以及 interrupt → resume 的完整路径。
 
@@ -40,7 +40,7 @@
 - [x] FastAPI 应用入口与 lifespan：统一创建/关闭连接池、Checkpointer、Store 和 Graph；提供 GET /health。
 - [x] 查询 API：POST /api/v1/query 调用现有 LangGraph；GET /api/v1/query/{thread_id} 读取 Checkpointer 状态。
 - [ ] SSE 事件协议与流式推送。
-- [ ] 审批详情、批准/拒绝与 Graph resume API。
+- [x] 审批详情、批准/拒绝与 Graph resume API（PR #21，等待 CI 与合并）。
 - [ ] Langfuse Trace 接入。
 - [ ] Next.js 工作台：会话、SQL、结果表格、图表和审批交互。
 - [ ] README Demo、部署说明与真实运行截图。

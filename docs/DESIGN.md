@@ -19,10 +19,10 @@ AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究�
 | SQL Guard | SELECT 直接通过；DML 与 CREATE / DROP / ALTER TABLE 需要审批；ATTACH / DETACH / PRAGMA 等硬拒绝 | Selector 与 Guard 均使用完整 Schema Catalog；查询及写入目标表/列均在执行前校验 |
 | SQLite 执行 | SELECT 使用 mode=ro；审批写入使用 mode=rw、事务、超时 Progress Handler 与 SQLite Authorizer | 写入仅对 SQL_WRITE_ENABLED_DB_IDS 中的非 BIRD 数据库开放；MCP 仍只暴露只读执行工具 |
 | 自愈 | 执行失败后 Reflection，随后固定回到 Guard | 执行成功但返回零行时作为合法结果进入 Insight |
-| HITL | 图内 interrupt()；写操作审批绑定 SQL / db_id，批准后回 Guard 复核 | 没有 FastAPI resume 接口或 UI；BIRD 与危险操作始终拒绝 |
+| HITL | 图内 interrupt()；审批 ID 绑定 thread_id / SQL / db_id；HTTP approve / reject 通过 Command(resume=...) 恢复，批准后回 Guard 复核 | 无身份认证与 UI；BIRD 与危险操作始终拒绝 |
 | Insight | LLM 生成文字摘要；按结果形状生成简单 ECharts 柱状图配置 | 没有前端负责渲染 |
 | 持久化 | open_memory() 封装共享 PostgreSQL 连接池、AsyncPostgresSaver 与 AsyncPostgresStore | 已由 FastAPI lifespan 在进程级统一管理 |
-| Web 服务入口 | FastAPI create_app()、lifespan、共享 LLM / Graph 初始化、GET /health、POST /api/v1/query、GET /api/v1/query/{thread_id} | 启动要求 LLM_API_KEY 与 PostgreSQL 可用；查询与 Checkpointer 状态路由已实现，SSE 和审批 HTTP 路由尚未实现 |
+| Web 服务入口 | FastAPI create_app()、lifespan、共享 LLM / Graph 初始化、GET /health、POST /api/v1/query、GET /api/v1/query/{thread_id}、POST /api/v1/query/{thread_id}/approval | 启动要求 LLM_API_KEY 与 PostgreSQL 可用；SSE、身份认证和前端尚未实现 |
 | 评测 | BIRD EX 跑批、Schema Recall 脚本、G0–G3 配置 | 评测结果需结合配置、样本和运行方差解释 |
 | 前端 | 尚未实现 | Next.js 工作台与交互尚未实现 |
 
@@ -144,15 +144,14 @@ SQL_WRITE_ENABLED_DB_IDS=customer_db,inventory_db
 
 ### 4.2 HITL 的真实范围
 
-当前 guard_exec.py 已有 LangGraph interrupt() 节点，edges.py 根据批准状态决定继续还是结束。这是**图内暂停/恢复原语**，不是完整的用户审批产品：
+当前 guard_exec.py 使用 LangGraph interrupt() 暂停写操作；FastAPI 将中断暴露为待审批状态，并通过 `POST /api/v1/query/{thread_id}/approval` 接收 approve / reject 决策：
 
 - SELECT 不需要审批，Guard 通过后直接走只读执行通道。
-- 白名单中的非 BIRD 数据库可对 INSERT / UPDATE / DELETE 与普通表 CREATE / DROP / ALTER 发起审批；拒绝后直接结束。
-- 审批事件包含 approval_id、db_id、SQL 和操作类型；resume 必须回传 approval_id。批准后回到 Guard，重新校验 SQL，并确认审批记录仍绑定相同 SQL 与数据库。
+- 白名单中的非 BIRD 数据库可对 INSERT / UPDATE / DELETE 与普通表 CREATE / DROP / ALTER 发起审批；拒绝后图直接结束，不执行 SQL。
+- 审批 ID 由 thread_id、db_id 和待审 SQL 共同计算；中断 payload 同时包含这些字段及操作类型。HTTP 恢复前必须确认当前 Checkpointer 中只有一个待处理的 approve_sql interrupt，且 thread_id、approval_id、db_id、selected_sql、pending_approval_sql 和 sql_operation 全部一致。
+- API 只接受 `decision: "approve" | "reject"` 与 approval_id，不接受客户端提交 SQL 或任意 AgentState。批准后通过 `Command(resume=...)` 恢复图，并重新经过 Guard；拒绝后路由到 END。
 - BIRD 数据库始终只读；ATTACH / DETACH / PRAGMA / load_extension 等操作不能通过审批放行。
-- 没有 HTTP API 把中断事件交给浏览器，也没有审批查询、resume 路由或前端审批界面。
-
-未来若实现审批 API，审批对象还必须绑定具体 task/thread，并在服务端恢复图时保留当前 SQL 与数据库的绑定校验。
+- 目前没有身份认证或前端审批界面；服务默认只监听 `127.0.0.1`，不得直接暴露到不可信网络。
 
 ## 5. 运行与依赖
 
@@ -171,18 +170,19 @@ SQL_WRITE_ENABLED_DB_IDS=customer_db,inventory_db
 
 配置统一从 config.py::get_settings() 读取。Embedding Key 默认空字符串；配置不齐时不启用向量 Embedding。
 
-`uv run aegis-sql` 通过 `__init__.py::main()` 启动 Uvicorn，并使用工厂模式加载 `aegis_sql.api.app:create_app`。默认监听 `127.0.0.1:8000`；服务启动前要求配置 `LLM_API_KEY` 并成功打开 PostgreSQL 连接池。当前提供异步 `POST /api/v1/query` 和持久化状态查询 `GET /api/v1/query/{thread_id}`。每次提交由服务端生成独立 UUID thread_id，立即返回 202，再由当前进程中的后台任务调用现有 LangGraph；状态读取通过 Checkpointer 的 `aget_state()` 完成。写操作触发 interrupt 时返回 `awaiting_approval` 与待审批信息，但本阶段不提供 HTTP 批准/恢复接口。服务默认监听回环地址且没有身份认证，不应直接暴露到不可信网络。
+`uv run aegis-sql` 通过 `__init__.py::main()` 启动 Uvicorn，并使用工厂模式加载 `aegis_sql.api.app:create_app`。默认监听 `127.0.0.1:8000`；服务启动前要求配置 `LLM_API_KEY` 并成功打开 PostgreSQL 连接池。当前提供异步 `POST /api/v1/query`、持久化状态查询 `GET /api/v1/query/{thread_id}` 和审批恢复 `POST /api/v1/query/{thread_id}/approval`。查询与审批恢复都在当前进程的后台任务中调用 LangGraph，状态读取通过 Checkpointer 的 `aget_state()` 完成。待审批状态可在服务重启后通过持久化 checkpoint 恢复；普通运行中任务不会自动恢复。服务默认监听回环地址且没有身份认证，不应直接暴露到不可信网络。
 
 ### 5.1 HTTP API
 
 | Method | Path | 行为 |
 |---|---|---|
 | POST | `/api/v1/query` | 校验 db_id 与数据库文件，创建独立 thread_id，启动后台 `graph.ainvoke()`，立即返回 202、thread_id 和状态地址 |
-| GET | `/api/v1/query/{thread_id}` | 通过 Checkpointer 读取状态；执行中返回 `running`，图内审批中断返回 `awaiting_approval` |
+| GET | `/api/v1/query/{thread_id}` | 通过 Checkpointer 读取状态；执行中返回 `running`，图内审批中断返回 `awaiting_approval`，拒绝后返回 `rejected` |
+| POST | `/api/v1/query/{thread_id}/approval` | 校验当前中断 payload 的 thread_id / approval_id / SQL / db_id，接受 approve / reject 并通过 `Command(resume=...)` 恢复图；返回 202 |
 
 请求字段为 `db_id`、`question` 和可选 `evidence`。请求模型拒绝额外字段，调用方不能传入或伪造 AgentState / HITL 审批状态。未知数据库返回 404，非法输入返回 422。
 
-POST 创建当前服务进程内的 asyncio 后台任务并立即返回 202；GET 轮询 Checkpointer 快照，首次 checkpoint 写入前从进程内任务登记表返回 running。任务完成后以 PostgreSQL checkpoint 为准；写操作中断返回 awaiting_approval。服务关闭时会取消仍在运行的任务，但不会在重启后自动恢复它们。本阶段没有外部任务队列、SSE、HTTP 审批恢复或身份认证。服务默认只监听 `127.0.0.1`。
+POST 查询接口创建当前服务进程内的 asyncio 后台任务并立即返回 202；GET 轮询 Checkpointer 快照，首次 checkpoint 写入前从进程内任务登记表返回 running。任务完成后以 PostgreSQL checkpoint 为准；写操作中断返回 awaiting_approval。审批 POST 只接受当前 thread 的待审批 ID 和 approve / reject 决策，并创建后台 Graph resume 任务；重复审批、错误 ID、非待审批状态或跨 thread 请求返回 409（不存在的 thread 返回 404）。服务关闭时会取消仍在运行的任务；已持久化的审批中断可在重启后恢复，普通运行中任务不会自动恢复。本阶段没有外部任务队列、SSE 或身份认证。服务默认只监听 `127.0.0.1`。
 
 ## 6. 测试与评测
 
