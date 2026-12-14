@@ -20,7 +20,7 @@ AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究�
 | SQLite 执行 | SELECT 使用 mode=ro；审批写入使用 mode=rw、事务、超时 Progress Handler 与 SQLite Authorizer | 写入仅对 SQL_WRITE_ENABLED_DB_IDS 中的非 BIRD 数据库开放；MCP 仍只暴露只读执行工具 |
 | 自愈 | 执行失败后 Reflection，随后固定回到 Guard | 执行成功但返回零行时作为合法结果进入 Insight |
 | HITL | 图内 interrupt()；审批 ID 绑定 thread_id / SQL / db_id；HTTP approve / reject 通过 Command(resume=...) 恢复，批准后回 Guard 复核 | 无身份认证与 UI；BIRD 与危险操作始终拒绝 |
-| Insight | LLM 生成文字摘要；按结果形状生成简单 ECharts 柱状图配置 | 没有前端负责渲染 |
+| Insight | LLM 生成文字摘要；按结果形状生成简单 ECharts 柱状图配置 | 工作台展示摘要和图表配置 JSON；尚未接入 ECharts 渲染 |
 | 持久化 | open_memory() 封装共享 PostgreSQL 连接池、AsyncPostgresSaver 与 AsyncPostgresStore | 已由 FastAPI lifespan 在进程级统一管理 |
 | Web 服务入口 | FastAPI create_app()、lifespan、共享 LLM / Graph 初始化、查询 / 状态 / SSE / 审批 API | 启动要求 LLM_API_KEY 与 PostgreSQL 可用；没有身份认证，不应暴露到不可信网络 |
 | 前端 | Next.js App Router + TypeScript 单页工作台；查询提交、SSE 进度、SQL / 结果展示、HITL 决策与 Thread 恢复 | 基础版代码已加入；依赖安装、TypeScript 和 production build 尚待本地验证；无登录、数据库发现和图表渲染 |
@@ -151,7 +151,7 @@ SQL_WRITE_ENABLED_DB_IDS=customer_db,inventory_db
 - 审批 ID 由 thread_id、db_id 和待审 SQL 共同计算；中断 payload 同时包含这些字段及操作类型。HTTP 恢复前必须确认当前 Checkpointer 中只有一个待处理的 approve_sql interrupt，且 thread_id、approval_id、db_id、selected_sql、pending_approval_sql 和 sql_operation 全部一致。
 - API 只接受 `decision: "approve" | "reject"` 与 approval_id，不接受客户端提交 SQL 或任意 AgentState。批准后通过 `Command(resume=...)` 恢复图，并重新经过 Guard；拒绝后路由到 END。
 - BIRD 数据库始终只读；ATTACH / DETACH / PRAGMA / load_extension 等操作不能通过审批放行。
-- 目前没有身份认证或前端审批界面；服务默认只监听 `127.0.0.1`，不得直接暴露到不可信网络。
+- 已有本地 Next.js 审批界面，但目前没有身份认证；FastAPI 默认只监听 `127.0.0.1`，不得直接暴露到不可信网络。
 
 ## 5. 运行与依赖
 
