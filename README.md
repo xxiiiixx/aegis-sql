@@ -2,7 +2,7 @@
 
 AegisSQL 是一个基于 LangGraph 的 Text-to-SQL 研究原型：将自然语言问题转换为 SQLite SQL，并通过 Schema 检索、SQL 安全检查、只读查询或审批写入和错误自愈生成结果摘要。当前主要以 BIRD Mini-Dev 作为开发与评测数据集，BIRD 数据库始终只读。
 
-> **项目状态：研究原型，尚不是可直接部署的 Web 产品。** 当前有 LangGraph Agent、RAG、SQLite MCP 工具、PostgreSQL 记忆封装和评测脚本；FastAPI 应用入口、资源生命周期管理、`GET /health`、异步查询、Checkpointer 状态查询和 HITL 审批/恢复 API 已实现；SSE、身份认证和前端尚未实现。
+> **项目状态：研究原型，尚不是可直接部署的 Web 产品。** 当前有 LangGraph Agent、RAG、SQLite MCP 工具、PostgreSQL 记忆封装和评测脚本；FastAPI 应用入口、资源生命周期管理、异步查询、Checkpointer 状态查询、HITL 审批/恢复 API 与节点级 SSE 已实现；Next.js 工作台基础版已加入，仍需本地安装依赖并完成构建验证。身份认证尚未实现，不应直接暴露到不可信网络。
 
 ## 已实现能力
 
@@ -13,7 +13,8 @@ AegisSQL 是一个基于 LangGraph 的 Text-to-SQL 研究原型：将自然语�
 - **Graph-level HITL**：通过 `POST /api/v1/query/{thread_id}/approval` 提交明确的 approve / reject 决策，服务端校验 checkpoint 中的 thread_id、approval_id、SQL 与 db_id 后使用 `Command(resume=...)` 恢复图；尚无 UI。
 - **Evaluation**：BIRD Mini-Dev EX 跑批和 Schema Recall 评测脚本。
 - **Persistence**：open_memory() 封装 PostgreSQL Checkpointer 与 Store；是否启用向量索引取决于 Embedding 配置。
-- **Service Bootstrap**：FastAPI lifespan 在进程启动时创建共享 LLM、PostgreSQL Checkpointer / Store 和 LangGraph，退出时关闭连接池；提供 `GET /health`、`POST /api/v1/query`、`GET /api/v1/query/{thread_id}` 和 `POST /api/v1/query/{thread_id}/approval`。
+- **Service Bootstrap**：FastAPI lifespan 在进程启动时创建共享 LLM、PostgreSQL Checkpointer / Store 和 LangGraph，退出时关闭连接池；提供健康检查、查询、状态、SSE 和审批恢复 API。
+- **Next.js Workbench**：提供单页查询工作台，连接现有查询 API / SSE，展示 SQL、执行进度、结果表格，并通过后端审批 API 提交明确的 approve / reject 决策。
 
 ## 当前架构
 
@@ -53,6 +54,10 @@ aegis-sql/
 ├── evals/
 │   ├── eval_runner.py            # BIRD Mini-Dev SQL 执行准确率评测
 │   └── recall_eval.py            # Schema Recall 评测
+├── frontend/
+│   ├── src/app/                  # Next.js App Router 页面与样式
+│   ├── src/components/           # 工作台、审批、进度和结果组件
+│   └── package.json
 ├── src/aegis_sql/
 │   ├── api/
 │   │   └── app.py                # FastAPI app factory、lifespan、查询、状态与审批路由
@@ -113,6 +118,17 @@ uv run aegis-sql
 ~~~bash
 curl http://127.0.0.1:8000/health
 ~~~
+
+启动 Next.js 工作台（另开一个终端；要求 Node.js 20.9 或更新版本）：
+
+~~~bash
+cd frontend
+cp .env.example .env.local
+npm install
+npm run dev
+~~~
+
+打开 `http://127.0.0.1:3000`。默认通过 Next.js Rewrite 将 `/api/*` 与 `/health` 代理到 `http://127.0.0.1:8000`；如 API 地址不同，在 `frontend/.env.local` 中设置 `AEGIS_API_BASE_URL`。首次 `npm install` 会生成 `package-lock.json`，请将锁文件一并提交以固定前端依赖。
 
 提交一次自然语言查询（`db_id` 必须是 `AEGIS_DATA_DIR/minidev/MINIDEV/dev_databases/` 下已存在的数据库）：
 
