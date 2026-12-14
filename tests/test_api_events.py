@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from aegis_sql.api.events import QueryEventStream
@@ -29,8 +31,8 @@ async def test_subscribe_waits_for_new_events_and_finishes_on_terminal_event():
     await stream.publish("query.started", {"thread_id": "t1"})
     iterator = stream.subscribe(1, _snapshot)
 
-    pending = __import__("asyncio").create_task(anext(iterator))
-    await __import__("asyncio").sleep(0)
+    pending = asyncio.create_task(anext(iterator))
+    await asyncio.sleep(0)
     await stream.publish("approval.decision_submitted", {"decision": "approve"})
     event = await pending
 
