@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import queue
 import shutil
@@ -14,10 +15,14 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
+from urllib.request import urlopen
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 POLL_INTERVAL = 0.1
 SHUTDOWN_TIMEOUT = 5.0
+API_HEALTH_URL = "http://127.0.0.1:8000/health"
+API_HEALTH_REQUEST_TIMEOUT = 0.5
+API_READY_TIMEOUT = 30.0
 
 
 @dataclass(frozen=True)
@@ -122,6 +127,47 @@ def stop_processes(
         process.wait()
 
 
+def wait_for_api_ready(
+    process: subprocess.Popen[str],
+    output: queue.Queue[tuple[str, str]],
+    stop_requested: threading.Event,
+    timeout: float = API_READY_TIMEOUT,
+) -> bool:
+    """Wait for FastAPI startup, including its PostgreSQL connection pool, to finish.
+    输入: process（API 子进程）, output（API 日志队列）, stop_requested（退出信号）, timeout（等待上限）
+    输出: /health 返回 status=ok 时为 True；进程退出、超时或收到停止信号时为 False
+    步骤:
+      ├─ 1. 轮询本机 /health，并持续输出 API 日志
+      ├─ 2. 检查 API 是否提前退出，或用户是否按下 Ctrl+C
+      └─ 3. 超时后返回 False，阻止前端启动
+    """
+    deadline = time.monotonic() + timeout
+    while not stop_requested.is_set():
+        _drain_output(output)
+        if process.poll() is not None:
+            return False
+
+        try:
+            with urlopen(API_HEALTH_URL, timeout=API_HEALTH_REQUEST_TIMEOUT) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            if (
+                response.status == 200
+                and isinstance(payload, dict)
+                and payload.get("status") == "ok"
+            ):
+                _drain_output(output)
+                return process.poll() is None
+        except (OSError, TimeoutError, ValueError):
+            pass
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        stop_requested.wait(min(POLL_INTERVAL, remaining))
+
+    return False
+
+
 def run_services(services: Sequence[Service]) -> int:
     """Run both services and stop the other whenever one exits or startup fails."""
     if os.name != "posix":
@@ -189,6 +235,32 @@ def run_services(services: Sequence[Service]) -> int:
             )
             reader.start()
             readers.append(reader)
+
+            if service.name == "API":
+                print("[AegisSQL] Waiting for API readiness...", flush=True)
+                if not wait_for_api_ready(process, output, stop_requested):
+                    return_code = process.poll()
+                    if not stop_requested.is_set():
+                        if return_code is not None:
+                            print(
+                                "[AegisSQL] API exited before becoming ready. "
+                                "Check PostgreSQL / PG_DSN, LLM_API_KEY, and API logs.",
+                                file=sys.stderr,
+                            )
+                            exit_code = return_code if return_code != 0 else 1
+                            if return_code < 0:
+                                exit_code = 128 - return_code
+                        else:
+                            print(
+                                f"[AegisSQL] API did not become ready within "
+                                f"{API_READY_TIMEOUT:g} seconds. Check PostgreSQL / "
+                                "PG_DSN, LLM_API_KEY, and API logs.",
+                                file=sys.stderr,
+                            )
+                            exit_code = 1
+                    stop_requested.set()
+                    break
+                print("[AegisSQL] API is ready.", flush=True)
 
         if len(processes) == len(services) and not stop_requested.is_set():
             print(

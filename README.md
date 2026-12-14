@@ -115,7 +115,7 @@ BIRD Mini-Dev 数据不随仓库分发。评测前需准备以下文件：
 python3 scripts/dev.py
 ~~~
 
-脚本会从仓库根目录启动 `uv run aegis-sql`，并从 `frontend/` 启动 `npm run dev`；两边日志分别标记为 `[API]` 和 `[WEB]`。按 Ctrl+C 会同时停止两个服务及其子进程；任一服务退出或启动失败时，另一个也会被停止。脚本不会运行 `npm install` / `npm ci`；Python 环境仍由 `uv run` 按项目配置管理。
+脚本先从仓库根目录启动 `uv run aegis-sql`，并轮询 `http://127.0.0.1:8000/health`；只有 FastAPI 完成启动（包括 PostgreSQL 连接池成功打开）后，才从 `frontend/` 启动 `npm run dev`。默认最多等待 30 秒；API 提前退出或等待超时会停止启动，并提示检查 PostgreSQL / `PG_DSN`、`LLM_API_KEY` 和 API 日志。两边日志分别标记为 `[API]` 和 `[WEB]`。按 Ctrl+C 会同时停止两个服务及其子进程；任一服务退出或启动失败时，另一个也会被停止。脚本不会运行 `npm install` / `npm ci`；Python 环境仍由 `uv run` 按项目配置管理。
 
 启动 API 服务（需要可用的 PostgreSQL，以及已配置的 `LLM_API_KEY`）：
 
