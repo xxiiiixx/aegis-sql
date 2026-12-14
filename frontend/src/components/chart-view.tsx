@@ -25,7 +25,7 @@ export function ChartView({ option }: ChartViewProps) {
     setLoading(true);
     setError(null);
 
-    async function initializeChart() {
+    async function initializeChart(container: HTMLDivElement) {
       try {
         const [
           { init, use },
@@ -42,13 +42,13 @@ export function ChartView({ option }: ChartViewProps) {
         if (cancelled) return;
 
         use([BarChart, GridComponent, TooltipComponent, CanvasRenderer]);
-        chart = init(element, undefined, { renderer: "canvas" });
+        chart = init(container, undefined, { renderer: "canvas" });
         chart.setOption(option as EChartsOption, { notMerge: true });
 
         const resize = () => chart?.resize();
         if (typeof ResizeObserver !== "undefined") {
           resizeObserver = new ResizeObserver(resize);
-          resizeObserver.observe(element);
+          resizeObserver.observe(container);
         } else {
           resizeHandler = resize;
           window.addEventListener("resize", resizeHandler);
@@ -65,7 +65,7 @@ export function ChartView({ option }: ChartViewProps) {
       }
     }
 
-    void initializeChart();
+    void initializeChart(element);
 
     return () => {
       cancelled = true;
