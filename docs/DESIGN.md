@@ -6,7 +6,7 @@
 
 AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究原型。它将自然语言问题转换成 SQLite SQL，并通过 Schema 检索、SQL 生成、静态安全检查、只读查询或审批写入、自愈和结果摘要形成一条可测试的 Agent 流程。
 
-当前重点是验证 Agent 与检索/执行算法，不是已经完成的企业级 Web 产品。FastAPI 应用入口、资源生命周期、健康检查、异步查询提交、Checkpointer 状态查询和 HITL 审批恢复 API 已实现；SSE、Langfuse 和 Next.js 仍属于后续规划。
+当前重点是验证 Agent 与检索/执行算法，不是已经完成的企业级 Web 产品。FastAPI 应用入口、资源生命周期、健康检查、异步查询提交、Checkpointer 状态查询、HITL 审批恢复 API 和节点级 SSE 已实现；Next.js 工作台基础版已加入，但仍需本地安装依赖并完成 TypeScript / production build 验证。Langfuse Trace 与身份认证仍未实现。
 
 ## 2. 当前实现状态
 
@@ -20,11 +20,11 @@ AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究�
 | SQLite 执行 | SELECT 使用 mode=ro；审批写入使用 mode=rw、事务、超时 Progress Handler 与 SQLite Authorizer | 写入仅对 SQL_WRITE_ENABLED_DB_IDS 中的非 BIRD 数据库开放；MCP 仍只暴露只读执行工具 |
 | 自愈 | 执行失败后 Reflection，随后固定回到 Guard | 执行成功但返回零行时作为合法结果进入 Insight |
 | HITL | 图内 interrupt()；审批 ID 绑定 thread_id / SQL / db_id；HTTP approve / reject 通过 Command(resume=...) 恢复，批准后回 Guard 复核 | 无身份认证与 UI；BIRD 与危险操作始终拒绝 |
-| Insight | LLM 生成文字摘要；按结果形状生成简单 ECharts 柱状图配置 | 没有前端负责渲染 |
+| Insight | LLM 生成文字摘要；按结果形状生成简单 ECharts 柱状图配置 | 工作台展示摘要和图表配置 JSON；尚未接入 ECharts 渲染 |
 | 持久化 | open_memory() 封装共享 PostgreSQL 连接池、AsyncPostgresSaver 与 AsyncPostgresStore | 已由 FastAPI lifespan 在进程级统一管理 |
-| Web 服务入口 | FastAPI create_app()、lifespan、共享 LLM / Graph 初始化、GET /health、POST /api/v1/query、GET /api/v1/query/{thread_id}、POST /api/v1/query/{thread_id}/approval | 启动要求 LLM_API_KEY 与 PostgreSQL 可用；SSE、身份认证和前端尚未实现 |
+| Web 服务入口 | FastAPI create_app()、lifespan、共享 LLM / Graph 初始化、查询 / 状态 / SSE / 审批 API | 启动要求 LLM_API_KEY 与 PostgreSQL 可用；没有身份认证，不应暴露到不可信网络 |
+| 前端 | Next.js App Router + TypeScript 单页工作台；查询提交、SSE 进度、SQL / 结果展示、HITL 决策与 Thread 恢复 | 基础版代码已加入；依赖安装、TypeScript 和 production build 尚待本地验证；无登录、数据库发现和图表渲染 |
 | 评测 | BIRD EX 跑批、Schema Recall 脚本、G0–G3 配置 | 评测结果需结合配置、样本和运行方差解释 |
-| 前端 | 尚未实现 | Next.js 工作台与交互尚未实现 |
 
 ## 3. 当前代码架构
 
@@ -151,7 +151,7 @@ SQL_WRITE_ENABLED_DB_IDS=customer_db,inventory_db
 - 审批 ID 由 thread_id、db_id 和待审 SQL 共同计算；中断 payload 同时包含这些字段及操作类型。HTTP 恢复前必须确认当前 Checkpointer 中只有一个待处理的 approve_sql interrupt，且 thread_id、approval_id、db_id、selected_sql、pending_approval_sql 和 sql_operation 全部一致。
 - API 只接受 `decision: "approve" | "reject"` 与 approval_id，不接受客户端提交 SQL 或任意 AgentState。批准后通过 `Command(resume=...)` 恢复图，并重新经过 Guard；拒绝后路由到 END。
 - BIRD 数据库始终只读；ATTACH / DETACH / PRAGMA / load_extension 等操作不能通过审批放行。
-- 目前没有身份认证或前端审批界面；服务默认只监听 `127.0.0.1`，不得直接暴露到不可信网络。
+- 已有本地 Next.js 审批界面，但目前没有身份认证；FastAPI 默认只监听 `127.0.0.1`，不得直接暴露到不可信网络。
 
 ## 5. 运行与依赖
 
@@ -166,6 +166,8 @@ SQL_WRITE_ENABLED_DB_IDS=customer_db,inventory_db
 | Pydantic Settings | .env / 环境变量配置 |
 | FastAPI / Uvicorn | 应用工厂、lifespan、进程级 Graph / Memory 初始化、GET /health 已实现 |
 | sse-starlette | FastAPI 查询进度 SSE：节点生命周期、审批等待/决定、终态事件与断线重放 |
+| Next.js / React / TypeScript | 独立 frontend/ App Router 工作台；通过同源 Rewrite 代理 FastAPI 与 SSE |
+| Node.js / npm | 前端开发、单元测试、类型检查与生产构建 |
 | Langfuse | 已声明依赖，当前没有接入 Trace |
 
 配置统一从 config.py::get_settings() 读取。Embedding Key 默认空字符串；配置不齐时不启用向量 Embedding。
@@ -188,6 +190,25 @@ POST 查询接口创建当前服务进程内的 asyncio 后台任务并立即返
 每个 thread 的事件 ID 从 1 递增，进程内保留最近 256 条事件；`Last-Event-ID` 用于重放尚在缓冲区内的后续事件。游标超出保留范围或服务重启导致事件历史丢失时，发送 `query.resync` 和当前 Checkpointer 快照，再继续接收新事件。事件历史不写入 PostgreSQL，因此不承诺跨重启重放完整节点历史；持久化 checkpoint 仍是查询状态的权威来源。当前提供节点级进度，不提供 LLM Token 级流式输出，因为现有节点的模型调用仍使用一次性 `ainvoke()`。SSE 使用 `sse-starlette`，无需额外数据库表或任务队列。
 
 审批 POST 只接受当前 thread 的待审批 ID 和 approve / reject 决策，并创建后台 Graph resume 任务；重复审批、错误 ID、非待审批状态或跨 thread 请求返回 409（不存在的 thread 返回 404）。服务关闭时会取消仍在运行的任务；已持久化的审批中断可在重启后恢复，普通运行中任务不会自动恢复。服务默认只监听 `127.0.0.1`，没有身份认证，不应直接暴露到不可信网络。
+
+### 5.2 Next.js 工作台
+
+前端独立放在仓库根目录的 `frontend/`，不改变 Python 的 `src/aegis_sql/` 包布局：
+
+- `src/app/`：App Router 页面、根布局与全局样式。
+- `src/components/workbench.tsx`：查询输入、会话列表、Thread 恢复和 SSE 生命周期。
+- `src/components/approval-panel.tsx`：显示后端提供的待审批 SQL，并只提交 approval_id 与 approve / reject 决策。
+- `src/components/progress-panel.tsx`：展示 Graph 节点级事件。
+- `src/components/result-panel.tsx`：展示 SQL 结果表格、摘要和可选图表配置 JSON。
+- `src/lib/api.ts`：封装查询提交、状态读取和审批 API；`workbench-utils.mjs` 提供事件展示逻辑与 Node 内置测试。
+
+浏览器只访问 Next.js 同源的 `/api/*`。`next.config.ts` 使用 Rewrite 将请求（包括 SSE）转发到 `AEGIS_API_BASE_URL`，默认是 `http://127.0.0.1:8000`，因此开发环境不需要额外开放 FastAPI CORS。数据库 ID 由用户手动输入，因为当前后端没有数据库发现 API。
+
+新查询先调用 `POST /api/v1/query` 获取服务端生成的 thread_id，再连接 `GET /api/v1/query/{thread_id}/events`。浏览器 EventSource 自动携带 `Last-Event-ID`；界面处理 `query.snapshot` / `query.resync`，并在 `query.completed`、`query.rejected`、`query.failed` 或 `query.interrupted` 后关闭连接。待审批状态不是终态，用户决定后复用同一事件流接收恢复执行结果。
+
+最近查询列表只在浏览器 localStorage 保存 thread_id、db_id、问题和状态摘要；查询状态与结果仍以服务端 PostgreSQL Checkpointer 为准。前端不连接 SQLite、不提交 SQL、不自行判断 SQL 是否安全。身份认证未实现，因此前后端都只适合本地可信开发环境。
+
+运行要求 Node.js 20.9+；进入 `frontend/` 后执行 `cp .env.example .env.local`、`npm install`、`npm run dev`。首次安装会生成 `package-lock.json`，应提交锁文件以保证依赖可复现。当前开发分支尚未安装前端依赖，TypeScript 与 production build 验证待本地执行。
 
 ## 6. 测试与评测
 

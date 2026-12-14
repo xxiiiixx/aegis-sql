@@ -19,3 +19,14 @@ evals/reports/
 
 # Local environment variables (may contain secrets; never commit)
 .env
+
+# Node.js / Next.js generated files
+node_modules/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+
+# Frontend local environment files
+frontend/.env.local
+frontend/.env.*.local
