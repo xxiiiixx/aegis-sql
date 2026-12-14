@@ -1,3 +1,4 @@
+import { ChartView } from "@/components/chart-view";
 import type { QueryResponse } from "@/lib/types";
 
 interface ResultPanelProps {
@@ -102,15 +103,22 @@ export function ResultPanel({ query }: ResultPanelProps) {
         </div>
       )}
 
+      {query?.chart && Object.keys(query.chart).length > 0 ? (
+        <div className="chart-section">
+          <div className="chart-section-heading">
+            <p className="eyebrow">VISUALIZATION</p>
+            <h3>数据图表</h3>
+          </div>
+          <ChartView option={query.chart} />
+          <details className="chart-details">
+            <summary>查看图表配置</summary>
+            <pre className="code-block"><code>{JSON.stringify(query.chart, null, 2)}</code></pre>
+          </details>
+        </div>
+      ) : null}
       {query?.summary ? <div className="insight-summary">{query.summary}</div> : null}
       {result?.truncated ? (
         <p className="panel-footnote">结果已截断；表格仅展示服务端返回的数据。</p>
-      ) : null}
-      {query?.chart ? (
-        <details className="chart-details">
-          <summary>查看图表配置</summary>
-          <pre className="code-block"><code>{JSON.stringify(query.chart, null, 2)}</code></pre>
-        </details>
       ) : null}
     </section>
   );

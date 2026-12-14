@@ -44,7 +44,7 @@
 - [x] **SSE 事件协议与流式推送**：新增 `GET /api/v1/query/{thread_id}/events`，通过 LangGraph `astream_events(version="v2")` 推送节点开始 / 完成、审批等待 / 决定和查询终态；支持 `Last-Event-ID` 重放、256 条进程内事件缓冲及 checkpoint 快照 resync。审批等待期间保持连接，恢复后继续推送；不改变现有 HITL 安全校验。当前为节点级事件，不包含 LLM Token 级流式输出。
 - [x] 审批详情、批准 / 拒绝与 Graph resume API（PR #21，已合并）。
 - [x] **Next.js 工作台基础版**：独立 `frontend/` 提供会话 Thread 恢复、数据库自动发现与选择、查询提交、节点级 SSE、SQL / 结果表格、摘要和 HITL 审批界面。GitHub Actions 已运行 npm ci、TypeScript 检查、production build 和 Node 内置测试（4 passed）。
-- [ ] **ECharts 图表渲染**：后端已生成图表配置；工作台目前展示配置 JSON，尚未渲染交互图表。
+- [x] **ECharts 图表渲染**：工作台使用按需加载的 ECharts 渲染后端生成的柱状图配置，保留 JSON 查看；支持容器尺寸变化和组件卸载清理。
 - [ ] **工作台 Demo 与真实运行截图**：README 已有本地启动说明和 API 调用示例；仍需补充真实工作台查询、结果展示和审批流程的演示及截图。
 - [ ] **生产部署说明**：目前文档覆盖本地开发启动，不包含完整的生产部署流程、配置与运维说明。
 - [ ] **身份认证与访问控制**：FastAPI / 工作台尚无用户身份认证；当前仅适合本机回环访问，不应暴露到不可信网络。
