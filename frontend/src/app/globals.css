@@ -32,7 +32,7 @@ body {
   font-size: 14px;
 }
 
-button, input, textarea { font: inherit; }
+button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: 0.55; }
 
@@ -140,6 +140,10 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .question-input { min-height: 122px; padding: 12px; resize: vertical; font-size: 13px; line-height: 1.65; }
 .text-input::placeholder, .question-input::placeholder { color: #536273; }
 .text-input:focus, .question-input:focus { border-color: #5c9d84; box-shadow: 0 0 0 3px rgba(92,157,132,0.11); }
+.database-load-error { display: flex; align-items: center; gap: 10px; margin-top: 8px; color: #ffaaaa; font-size: 11px; }
+.database-load-error p { flex: 1; margin: 0; line-height: 1.5; }
+.database-load-error button { padding: 2px 0; border: 0; background: transparent; color: var(--accent); font-size: 11px; font-weight: 600; }
+.database-empty { margin: 8px 0 0; color: var(--subtle); font-size: 10px; line-height: 1.5; }
 .composer-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
 .composer-footer p { margin: 0; color: var(--subtle); font-size: 10px; line-height: 1.5; }
 .submit-button { min-width: 126px; min-height: 42px; }
