@@ -34,7 +34,7 @@
 - [x] **HITL 服务接入**：`POST /api/v1/query/{thread_id}/approval` 只接受当前 Checkpointer 中的 thread_id、approval_id、db_id、待审 SQL 与操作类型全部匹配的中断；仅接收 approve / reject 决策，通过 `Command(resume=...)` 恢复，批准后继续经过 Guard 与 SQLite Authorizer，拒绝则结束且不执行 SQL。
 - [ ] **集成测试分层**：将不依赖 BIRD / PostgreSQL 的纯单元测试从模块级 skipif 中拆出；为 PostgreSQL + pgvector 和 BIRD 数据分别建立独立集成测试任务。
 - [x] **HITL HTTP + Graph 端到端测试**：使用真实编译主图、Mock LLM、MemorySaver 和临时 SQLite，覆盖 HTTP 查询 → SQL 生成 → Guard → interrupt → approve / reject → Graph resume；批准验证 Guard 二次复核和真实 DELETE 提交，拒绝验证数据不变及重复审批被拒。
-- [ ] **自愈链路端到端测试**：使用 Mock LLM 覆盖生成 → Guard → 执行失败 → Reflection → Guard → 成功；HITL interrupt → resume 已由上面的 HTTP + Graph 集成测试覆盖。
+- [x] **自愈链路端到端测试**：使用真实 SQLite 的 ABS 整数溢出触发运行时执行错误，验证生成 → Guard → 执行失败 → Reflection → Guard → 修正 SQL 执行成功；另验证 `max_retry=1` 时只重试一次并进入 fallback，不会无限循环。HITL interrupt → resume 已由上面的 HTTP + Graph 集成测试覆盖。
 
 ## P2：服务与产品化（等核心逻辑稳定后）
 
