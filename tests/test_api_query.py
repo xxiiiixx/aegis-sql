@@ -21,9 +21,16 @@ class StubGraph:
         self.finished = threading.Event()
         self.snapshot = SimpleNamespace(values={}, next=(), tasks=())
 
-    async def ainvoke(self, state, config):
+    async def astream_events(self, state, config, version):
+        assert version == "v2"
         self.input_state = state
         self.config = config
+        yield {"event": "on_chain_start", "metadata": {"langgraph_node": "selector"}}
+        yield {
+            "event": "on_chain_end",
+            "metadata": {"langgraph_node": "selector"},
+            "data": {"output": self.outcome},
+        }
         result = {**state, **self.outcome}
         interrupts = result.get("__interrupt__", ())
         tasks = [SimpleNamespace(interrupts=interrupts)] if interrupts else []
@@ -33,7 +40,6 @@ class StubGraph:
             tasks=tasks,
         )
         self.finished.set()
-        return result
 
     async def aget_state(self, config):
         if self.config is not None:
@@ -42,9 +48,10 @@ class StubGraph:
 
 
 class SlowStubGraph(StubGraph):
-    async def ainvoke(self, state, config):
+    async def astream_events(self, state, config, version):
         await asyncio.sleep(0.2)
-        return await super().ainvoke(state, config)
+        async for event in super().astream_events(state, config, version):
+            yield event
 
 
 class BlockingStubGraph(StubGraph):
@@ -53,12 +60,13 @@ class BlockingStubGraph(StubGraph):
         self.cancelled = threading.Event()
         self.started = threading.Event()
 
-    async def ainvoke(self, state, config):
+    async def astream_events(self, state, config, version):
         self.input_state = state
         self.config = config
         self.started.set()
         try:
             await asyncio.Event().wait()
+            yield {}
         except asyncio.CancelledError:
             self.cancelled.set()
             raise
@@ -297,6 +305,86 @@ def test_get_query_rejects_invalid_thread_id(monkeypatch, tmp_path):
         assert response.status_code == 422
 
 
+
+
+def test_sse_replays_query_events_and_resumes_after_last_event_id(monkeypatch, tmp_path):
+    _add_database(tmp_path)
+    graph = StubGraph(
+        {
+            "selected_sql": "SELECT 1",
+            "sql_operation": "SELECT",
+            "exec_result": {"ok": True, "columns": ["1"], "rows": [[1]], "row_count": 1},
+        }
+    )
+    app = _make_app(monkeypatch, tmp_path, graph)
+
+    with TestClient(app) as client:
+        accepted = client.post(
+            "/api/v1/query",
+            json={"db_id": "sample_db", "question": "select one"},
+        )
+        thread_id = accepted.json()["thread_id"]
+        assert graph.finished.wait(timeout=2)
+
+        events = client.get(f"/api/v1/query/{thread_id}/events")
+        assert events.status_code == 200
+        assert events.headers["content-type"].startswith("text/event-stream")
+        assert "event: query.started" in events.text
+        assert "event: graph.node.started" in events.text
+        assert "event: graph.node.completed" in events.text
+        assert "event: query.completed" in events.text
+
+        replay = client.get(
+            f"/api/v1/query/{thread_id}/events",
+            headers={"Last-Event-ID": "1"},
+        )
+        assert replay.status_code == 200
+        assert "event: query.started" not in replay.text
+        assert "event: query.completed" in replay.text
+        assert all(
+            int(line.removeprefix("id: ").strip()) > 1
+            for line in replay.text.splitlines()
+            if line.startswith("id: ")
+        )
+
+
+def test_sse_rebuilds_snapshot_when_process_event_history_is_missing(monkeypatch, tmp_path):
+    _add_database(tmp_path)
+    graph = StubGraph(
+        {
+            "selected_sql": "SELECT 1",
+            "sql_operation": "SELECT",
+            "exec_result": {"ok": True, "columns": ["1"], "rows": [[1]], "row_count": 1},
+        }
+    )
+    app = _make_app(monkeypatch, tmp_path, graph)
+
+    with TestClient(app) as client:
+        accepted = client.post(
+            "/api/v1/query",
+            json={"db_id": "sample_db", "question": "select one"},
+        )
+        thread_id = accepted.json()["thread_id"]
+        assert graph.finished.wait(timeout=2)
+        app.state.query_events.pop(thread_id)
+
+        response = client.get(
+            f"/api/v1/query/{thread_id}/events",
+            headers={"Last-Event-ID": "99"},
+        )
+        assert response.status_code == 200
+        assert "event: query.resync" in response.text
+        assert '"status":"completed"' in response.text
+
+
+def test_sse_rejects_invalid_last_event_id(monkeypatch, tmp_path):
+    app = _make_app(monkeypatch, tmp_path, StubGraph({}))
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/v1/query/00000000-0000-0000-0000-000000000001/events",
+            headers={"Last-Event-ID": "not-a-number"},
+        )
+        assert response.status_code == 400
 
 def test_lifespan_cancels_in_flight_query_jobs(monkeypatch, tmp_path):
     _add_database(tmp_path)
