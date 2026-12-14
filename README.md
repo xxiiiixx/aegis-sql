@@ -10,7 +10,7 @@ AegisSQL 是一个基于 LangGraph 的 Text-to-SQL 研究原型：将自然语�
 - **SQL Generation**：LangGraph Send 并行生成候选 SQL，并由 Selector 选择候选。
 - **SQL Guardrails**：SELECT 直接执行；DML 与普通表 DDL 需要 HITL 审批；ATTACH / DETACH / PRAGMA 等危险操作始终拒绝。
 - **Execution & Self-healing**：SELECT 走只读连接；审批写入只对显式授权的非 BIRD 数据库开放，并在事务中执行；超时中断、结果截断标记和执行错误自愈均保留。
-- **Graph-level HITL**：通过 `POST /api/v1/query/{thread_id}/approval` 提交明确的 approve / reject 决策，服务端校验 checkpoint 中的 thread_id、approval_id、SQL 与 db_id 后使用 `Command(resume=...)` 恢复图；尚无 UI。
+- **Graph-level HITL**：通过 `POST /api/v1/query/{thread_id}/approval` 提交明确的 approve / reject 决策，服务端校验 checkpoint 中的 thread_id、approval_id、SQL 与 db_id 后使用 `Command(resume=...)` 恢复图；Next.js 工作台提供待审批 SQL 的确认界面。
 - **Evaluation**：BIRD Mini-Dev EX 跑批和 Schema Recall 评测脚本。
 - **Persistence**：open_memory() 封装 PostgreSQL Checkpointer 与 Store；是否启用向量索引取决于 Embedding 配置。
 - **Service Bootstrap**：FastAPI lifespan 在进程启动时创建共享 LLM、PostgreSQL Checkpointer / Store 和 LangGraph，退出时关闭连接池；提供健康检查、查询、状态、SSE 和审批恢复 API。
