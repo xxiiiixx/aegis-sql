@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
+from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
 
 from aegis_sql.config import get_settings
@@ -148,6 +149,7 @@ def hitl_node(state: AgentState) -> dict:
     decision: Any = interrupt(
         {
             "type": "approve_sql",
+            "thread_id": thread_id,
             "approval_id": approval_id,
             "db_id": pending_db_id,
             "sql": pending_sql,
