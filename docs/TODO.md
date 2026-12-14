@@ -33,7 +33,8 @@
 - [x] **HITL 安全语义**：SELECT 直接只读执行；INSERT / UPDATE / DELETE 与普通表 CREATE / DROP / ALTER 仅在 SQL_WRITE_ENABLED_DB_IDS 白名单中的非 BIRD 数据库进入审批；批准后回 Guard 复核 SQL 与 db_id，再由独立事务执行器执行。BIRD、ATTACH / DETACH / PRAGMA、临时表及未支持 DDL 始终拒绝。
 - [x] **HITL 服务接入**：`POST /api/v1/query/{thread_id}/approval` 只接受当前 Checkpointer 中的 thread_id、approval_id、db_id、待审 SQL 与操作类型全部匹配的中断；仅接收 approve / reject 决策，通过 `Command(resume=...)` 恢复，批准后继续经过 Guard 与 SQLite Authorizer，拒绝则结束且不执行 SQL。
 - [ ] **集成测试分层**：将不依赖 BIRD / PostgreSQL 的纯单元测试从模块级 skipif 中拆出；为 PostgreSQL + pgvector 和 BIRD 数据分别建立独立集成测试任务。
-- [ ] **端到端图测试**：使用 Mock LLM 覆盖生成 → Guard → 执行 → Reflection → 成功，以及 interrupt → resume 的完整路径。
+- [x] **HITL HTTP + Graph 端到端测试**：使用真实编译主图、Mock LLM、MemorySaver 和临时 SQLite，覆盖 HTTP 查询 → SQL 生成 → Guard → interrupt → approve / reject → Graph resume；批准验证 Guard 二次复核和真实 DELETE 提交，拒绝验证数据不变及重复审批被拒。
+- [ ] **自愈链路端到端测试**：使用 Mock LLM 覆盖生成 → Guard → 执行失败 → Reflection → Guard → 成功；HITL interrupt → resume 已由上面的 HTTP + Graph 集成测试覆盖。
 
 ## P2：服务与产品化（等核心逻辑稳定后）
 
