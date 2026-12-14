@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
@@ -11,6 +12,7 @@ from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from langchain_openai import ChatOpenAI
+from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from aegis_sql.config import Settings, get_settings
@@ -21,7 +23,9 @@ from aegis_sql.memory import open_memory
 
 logger = logging.getLogger(__name__)
 
-QueryStatus = Literal["running", "completed", "failed", "awaiting_approval", "interrupted"]
+QueryStatus = Literal[
+    "running", "completed", "failed", "awaiting_approval", "interrupted", "rejected"
+]
 
 
 class QueryRequest(BaseModel):
@@ -53,13 +57,23 @@ class QueryRequest(BaseModel):
 
 
 class ApprovalInfo(BaseModel):
-    """A pending graph interrupt, exposed as information but not actionable in this API."""
+    """A pending graph interrupt bound to one thread, database, and SQL statement."""
 
+    thread_id: str | None = None
     approval_id: str
     db_id: str
     sql: str
     operation: str
     reason: str | None = None
+
+
+class ApprovalDecisionRequest(BaseModel):
+    """A decision for the exact approval currently pending on a query thread."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    approval_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    decision: Literal["approve", "reject"]
 
 
 class QueryResponse(BaseModel):
@@ -116,7 +130,7 @@ def _query_response(
         ApprovalInfo(
             **{
                 key: approval_payload.get(key)
-                for key in ("approval_id", "db_id", "sql", "operation", "reason")
+                for key in ("thread_id", "approval_id", "db_id", "sql", "operation", "reason")
             }
         )
         if approval_payload
@@ -124,15 +138,22 @@ def _query_response(
     )
 
     result = state.get("exec_result")
-    if approval is not None:
-        status: QueryStatus = "awaiting_approval"
+    if running:
+        status: QueryStatus = "running"
+        approval = None
+    elif approval is not None:
+        status = "awaiting_approval"
     elif interrupt_payloads:
         status = "interrupted"
-    elif running:
-        status = "running"
     elif tuple(next_nodes):
         # The checkpoint has pending graph nodes but no live worker in this process.
         status = "interrupted"
+    elif (
+        state.get("approval_required") is True
+        and state.get("hitl_approved") is not True
+        and state.get("pending_approval_sql")
+    ):
+        status = "rejected"
     elif state.get("exec_error") or (isinstance(result, dict) and result.get("ok") is False):
         status = "failed"
     elif isinstance(result, dict) and result.get("ok") is True:
@@ -206,6 +227,7 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
             app.state.memory = memory
             app.state.graph = graph
             app.state.query_jobs = {}
+            app.state.query_locks = {}
             try:
                 yield
             finally:
@@ -259,6 +281,7 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
             "question": payload.question,
             "task": None,
             "error": None,
+            "phase": "running",
         }
         try:
             task = asyncio.create_task(
@@ -316,7 +339,7 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
             )
 
         task = job.get("task") if job else None
-        running = task is not None and not task.done() and bool(snapshot.next)
+        running = task is not None and not task.done()
         response = _query_response(
             thread_key,
             snapshot.values,
@@ -327,5 +350,104 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
         if job and job.get("error"):
             response = response.model_copy(update={"status": "failed", "error": job["error"]})
         return response
+
+    @app.post(
+        "/api/v1/query/{thread_id}/approval",
+        response_model=QueryResponse,
+        status_code=202,
+        tags=["query"],
+        summary="Approve or reject a pending SQL write",
+    )
+    async def decide_approval(
+        thread_id: UUID,
+        payload: ApprovalDecisionRequest,
+        request: Request,
+        response: Response,
+    ) -> QueryResponse:
+        """Resume only the exact SQL approval interrupt stored on this thread."""
+        thread_key = str(thread_id)
+        lock = request.app.state.query_locks.setdefault(thread_key, asyncio.Lock())
+
+        async with lock:
+            job = request.app.state.query_jobs.get(thread_key)
+            task = job.get("task") if job else None
+            if task is not None and not task.done():
+                raise HTTPException(status_code=409, detail="Query is still running")
+
+            config = {"configurable": {"thread_id": thread_key}}
+            try:
+                snapshot = await request.app.state.graph.aget_state(config)
+            except Exception:
+                logger.exception("Approval state lookup failed (thread_id=%s)", thread_id)
+                raise HTTPException(
+                    status_code=500, detail="Unable to read approval state"
+                ) from None
+
+            if not snapshot.values:
+                raise HTTPException(status_code=404, detail="Query not found")
+
+            state = snapshot.values
+            pending = [
+                item
+                for item in _interrupt_values(_snapshot_interrupts(snapshot))
+                if item.get("type") == "approve_sql"
+            ]
+            if len(pending) != 1:
+                raise HTTPException(status_code=409, detail="Query is not waiting for SQL approval")
+
+            approval = pending[0]
+            approval_id = approval.get("approval_id")
+            if (
+                not isinstance(approval_id, str)
+                or not hmac.compare_digest(approval_id, payload.approval_id)
+                or approval.get("thread_id") != thread_key
+                or approval.get("db_id") != state.get("db_id")
+                or approval.get("db_id") != state.get("pending_approval_db_id")
+                or approval.get("sql") != state.get("selected_sql")
+                or approval.get("sql") != state.get("pending_approval_sql")
+                or approval.get("operation") != state.get("sql_operation")
+                or state.get("approval_required") is not True
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Approval does not match the pending SQL on this thread",
+                )
+
+            job = {
+                "db_id": state.get("db_id", ""),
+                "question": state.get("user_query") or state.get("rewritten_query", ""),
+                "task": None,
+                "error": None,
+                "phase": "resuming",
+            }
+            request.app.state.query_jobs[thread_key] = job
+            resume = Command(
+                resume={
+                    "approved": payload.decision == "approve",
+                    "approval_id": approval_id,
+                }
+            )
+            try:
+                task = asyncio.create_task(
+                    _run_query(request.app, thread_key, resume, config),
+                    name=f"aegis-query-resume-{thread_key}",
+                )
+            except Exception:
+                request.app.state.query_jobs.pop(thread_key, None)
+                logger.exception("Could not resume query (thread_id=%s)", thread_id)
+                raise HTTPException(
+                    status_code=503, detail="Query service is unavailable"
+                ) from None
+
+            job["task"] = task
+            response.headers["Location"] = f"/api/v1/query/{thread_key}"
+            return QueryResponse(
+                thread_id=thread_key,
+                status="running",
+                db_id=job["db_id"],
+                question=job["question"],
+                sql=state.get("selected_sql") or None,
+                operation=state.get("sql_operation") or None,
+            )
 
     return app
