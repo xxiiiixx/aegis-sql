@@ -306,6 +306,7 @@ async def test_graph_approves_write_then_rechecks_guard_before_execution(monkeyp
     first = await graph.ainvoke(new_state("custom_db", "delete the test rows"), config)
     interrupts = first.get("__interrupt__") or []
     assert interrupts
+    assert interrupts[0].value["thread_id"] == "approved-write"
     assert interrupts[0].value["db_id"] == "custom_db"
     assert interrupts[0].value["operation"] == "DELETE"
     assert executed == []
@@ -452,3 +453,55 @@ async def test_bird_write_is_rejected_without_hitl():
     assert result["guardrail_passed"] is False
     assert "BIRD 数据库始终只读" in result["exec_error"]
     assert not (result.get("exec_result") or {}).get("ok")
+
+
+
+async def test_hitl_approval_ids_are_scoped_to_thread(monkeypatch):
+    """同一 SQL 在不同 LangGraph thread 中必须生成不同审批 ID。"""
+    from langgraph.checkpoint.memory import MemorySaver
+
+    from aegis_sql.graph import builder
+
+    async def fake_schema_node(_state):
+        return {
+            "linked_schema": "TABLE schools(id INTEGER)",
+            "schema_catalog": {"schools": ["id"]},
+            "value_hints": {},
+        }
+
+    monkeypatch.setattr(builder, "make_schema_link_node", lambda **_kwargs: fake_schema_node)
+    monkeypatch.setattr(
+        "aegis_sql.graph.nodes.guard_exec.is_write_enabled_database",
+        lambda _db_id: True,
+    )
+
+    llm = GenericFakeChatModel(
+        messages=iter(
+            [
+                AIMessage(content="DELETE FROM schools"),
+                AIMessage(content="DELETE FROM schools"),
+            ]
+        )
+    )
+    graph = build_graph(
+        llm=llm,
+        enable_rag=False,
+        enable_multi=False,
+        checkpointer=MemorySaver(),
+    )
+    first_thread = "approval-thread-one"
+    second_thread = "approval-thread-two"
+    first = await graph.ainvoke(
+        new_state("custom_db", "delete test rows"),
+        {"configurable": {"thread_id": first_thread}},
+    )
+    second = await graph.ainvoke(
+        new_state("custom_db", "delete test rows"),
+        {"configurable": {"thread_id": second_thread}},
+    )
+
+    first_approval = first["__interrupt__"][0].value
+    second_approval = second["__interrupt__"][0].value
+    assert first_approval["thread_id"] == first_thread
+    assert second_approval["thread_id"] == second_thread
+    assert first_approval["approval_id"] != second_approval["approval_id"]
