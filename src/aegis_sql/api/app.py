@@ -242,7 +242,9 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
         tags=["query"],
         summary="Start a Text-to-SQL query",
     )
-    async def submit_query(\n        payload: QueryRequest, request: Request, response: Response\n    ) -> QueryResponse:
+    async def submit_query(
+        payload: QueryRequest, request: Request, response: Response
+    ) -> QueryResponse:
         """Schedule one query with a server-generated, isolated LangGraph thread."""
         runtime_settings: Settings = request.app.state.settings
         try:
