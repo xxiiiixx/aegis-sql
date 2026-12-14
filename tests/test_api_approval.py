@@ -113,6 +113,12 @@ def test_approval_endpoint_resumes_exact_pending_write(monkeypatch, tmp_path):
     app = _make_app(monkeypatch, tmp_path, graph)
 
     with TestClient(app) as client:
+        pending = client.get(f"/api/v1/query/{thread_id}")
+        assert pending.status_code == 200
+        assert pending.json()["status"] == "awaiting_approval"
+        assert pending.json()["approval"]["thread_id"] == thread_id
+        assert pending.json()["approval"]["approval_id"] == graph.approval_id
+
         response = client.post(
             f"/api/v1/query/{thread_id}/approval",
             json={"approval_id": graph.approval_id, "decision": "approve"},
@@ -206,3 +212,23 @@ def test_approval_endpoint_rejects_replay_after_decision(monkeypatch, tmp_path):
             json={"approval_id": graph.approval_id, "decision": "approve"},
         )
         assert replay.status_code == 409
+
+
+
+def test_approval_endpoint_does_not_accept_client_sql(monkeypatch, tmp_path):
+    thread_id = "77777777-7777-4777-8777-777777777777"
+    graph = ApprovalGraph(thread_id)
+    app = _make_app(monkeypatch, tmp_path, graph)
+
+    with TestClient(app) as client:
+        response = client.post(
+            f"/api/v1/query/{thread_id}/approval",
+            json={
+                "approval_id": graph.approval_id,
+                "decision": "approve",
+                "sql": "DELETE FROM another_table",
+            },
+        )
+
+        assert response.status_code == 422
+        assert graph.command is None
