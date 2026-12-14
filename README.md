@@ -138,7 +138,14 @@ npm ci
 npm run dev
 ~~~
 
-打开 `http://127.0.0.1:3000`。默认通过 Next.js Rewrite 将 `/api/*` 与 `/health` 代理到 `http://127.0.0.1:8000`；如 API 地址不同，在 `frontend/.env.local` 中设置 `AEGIS_API_BASE_URL`。`frontend/package-lock.json` 已纳入版本控制；新环境使用 `npm ci` 按锁文件安装依赖。
+打开 `http://127.0.0.1:3000`。默认通过 Next.js Rewrite 将 `/api/*` 与 `/health` 代理到 `http://127.0.0.1:8000`；如 API 地址不同，在 `frontend/.env.local` 中设置 `AEGIS_API_BASE_URL`。`frontend/package-lock.json` 已纳入版本控制；新环境使用 `npm ci` 按锁文件安装依赖。工作台会调用 `GET /api/v1/databases` 自动发现可用 SQLite 数据库，并在数据库下拉框中供选择。
+
+查看可用数据库：
+~~~bash
+curl http://127.0.0.1:8000/api/v1/databases
+~~~
+
+接口返回按数据库 ID 排序的列表，例如 `{"databases":["california_schools"]}`。扫描只检查数据库目录及对应的 `.sqlite` 文件是否存在，不会打开或修改数据库内容。
 
 提交一次自然语言查询（`db_id` 必须是 `AEGIS_DATA_DIR/minidev/MINIDEV/dev_databases/` 下已存在的数据库）：
 
