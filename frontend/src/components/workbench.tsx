@@ -99,6 +99,7 @@ export function Workbench() {
       closeStream();
       activeThreadRef.current = id;
       setThreadId(id);
+      setQuery(null);
       setActivities([]);
       setError(null);
       setConnectionState("connecting");
