@@ -13,7 +13,7 @@ AegisSQL 是一个基于 LangGraph 的 Text-to-SQL 研究原型：将自然语�
 - **Graph-level HITL**：通过 `POST /api/v1/query/{thread_id}/approval` 提交明确的 approve / reject 决策，服务端校验 checkpoint 中的 thread_id、approval_id、SQL 与 db_id 后使用 `Command(resume=...)` 恢复图；尚无 UI。
 - **Evaluation**：BIRD Mini-Dev EX 跑批和 Schema Recall 评测脚本。
 - **Persistence**：open_memory() 封装 PostgreSQL Checkpointer 与 Store；是否启用向量索引取决于 Embedding 配置。
-- **Service Bootstrap**：FastAPI lifespan 在进程启动时创建共享 LLM、PostgreSQL Checkpointer / Store 和 LangGraph，退出时关闭连接池；提供 `GET /health`、`POST /api/v1/query` 和 `GET /api/v1/query/{thread_id}`。
+- **Service Bootstrap**：FastAPI lifespan 在进程启动时创建共享 LLM、PostgreSQL Checkpointer / Store 和 LangGraph，退出时关闭连接池；提供 `GET /health`、`POST /api/v1/query`、`GET /api/v1/query/{thread_id}` 和 `POST /api/v1/query/{thread_id}/approval`。
 
 ## 当前架构
 
