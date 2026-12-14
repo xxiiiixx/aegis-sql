@@ -146,61 +146,39 @@ class _CountingLLM:
         return AIMessage(content=self.content)
 
 
-@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
-async def test_selector_skips_judge_when_results_identical():
-    """两候选结果一致时不调裁判（省钱），直接取第一条。"""
-    llm = _CountingLLM('{"choice": "B"}')
-    selector = make_selector(limit=100, llm=llm)
-    out = await selector(
-        {
-            "db_id": "california_schools",
-            "rewritten_query": "count schools",
-            "candidate_sqls": [
-                {"strategy": "decompose", "sql": "SELECT COUNT(*) FROM schools"},
-                {"strategy": "execution_plan", "sql": "SELECT COUNT(*) AS n FROM schools"},
-            ],
-        }
+async def test_selector_skips_judge_when_results_identical(monkeypatch):
+    """完整预览证明两候选等价时不调用 Judge；无需真实 BIRD 数据。"""
+    sql_a, sql_b = "SELECT 1 AS value", "SELECT 1 AS value WHERE 1 = 1"
+    out, llm = await _select_with_previews(
+        monkeypatch, sql_a, sql_b, _preview_result([[1]]), _preview_result([[1]])
     )
     assert llm.calls == 0
-    assert out["selected_sql"]
+    assert out["selected_sql"] == sql_a
 
 
-@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
-async def test_selector_uses_judge_when_results_differ():
-    """结果不同时应调裁判，并按裁判的 choice 选择。"""
-    llm = _CountingLLM('{"choice": "B", "reason": "更贴近问题"}')
-    selector = make_selector(limit=100, llm=llm)
-    out = await selector(
-        {
-            "db_id": "california_schools",
-            "rewritten_query": "count rows",
-            "candidate_sqls": [
-                {"strategy": "decompose", "sql": "SELECT COUNT(*) FROM schools"},
-                {"strategy": "execution_plan", "sql": "SELECT COUNT(*) FROM satscores"},
-            ],
-        }
+async def test_selector_uses_judge_when_results_differ(monkeypatch):
+    """预览结果不同时调用 Judge，并按 Judge 的 choice 选择。"""
+    sql_a, sql_b = "SELECT 1 AS value", "SELECT 2 AS value"
+    out, llm = await _select_with_previews(
+        monkeypatch, sql_a, sql_b, _preview_result([[1]]), _preview_result([[2]])
     )
     assert llm.calls == 1
-    assert "satscores" in out["selected_sql"]
+    assert out["selected_sql"] == sql_b
 
 
-@pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
-async def test_selector_falls_back_when_judge_output_invalid():
-    """裁判输出不是合法 JSON 时，退回第一条合法候选，不抛错。"""
-    llm = _CountingLLM("我觉得 B 更好")  # 不是 JSON
-    selector = make_selector(limit=100, llm=llm)
-    out = await selector(
-        {
-            "db_id": "california_schools",
-            "rewritten_query": "count rows",
-            "candidate_sqls": [
-                {"strategy": "decompose", "sql": "SELECT COUNT(*) FROM schools"},
-                {"strategy": "execution_plan", "sql": "SELECT COUNT(*) FROM satscores"},
-            ],
-        }
+async def test_selector_falls_back_when_judge_output_invalid(monkeypatch):
+    """Judge 输出不是合法 JSON 时退回第一条合法候选，不依赖真实数据库。"""
+    sql_a, sql_b = "SELECT 1 AS value", "SELECT 2 AS value"
+    out, llm = await _select_with_previews(
+        monkeypatch,
+        sql_a,
+        sql_b,
+        _preview_result([[1]]),
+        _preview_result([[2]]),
+        judge_content="我觉得 B 更好",
     )
     assert llm.calls == 1
-    assert "schools" in out["selected_sql"]
+    assert out["selected_sql"] == sql_a
 
 
 
@@ -313,13 +291,15 @@ def _preview_result(
     }
 
 
-async def _select_with_previews(monkeypatch, sql_a, sql_b, preview_a, preview_b):
+async def _select_with_previews(
+    monkeypatch, sql_a, sql_b, preview_a, preview_b, *, judge_content='{"choice": "B", "reason": "test"}'
+):
     previews = {sql_a: preview_a, sql_b: preview_b}
     monkeypatch.setattr(
         "aegis_sql.graph.nodes.generators._preview",
         lambda db_id, sql: previews[sql],
     )
-    llm = _CountingLLM('{"choice": "B", "reason": "test"}')
+    llm = _CountingLLM(judge_content)
     selector = make_selector(limit=None, llm=llm)
     out = await selector(
         {
