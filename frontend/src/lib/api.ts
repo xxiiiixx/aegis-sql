@@ -1,5 +1,6 @@
 import type {
   ApprovalDecision,
+  DatabaseListResponse,
   QueryResponse,
   SubmitQueryRequest,
 } from "@/lib/types";
@@ -18,6 +19,11 @@ async function readResponse<T>(response: Response): Promise<T> {
   }
 
   return body as T;
+}
+
+export async function getDatabases(): Promise<DatabaseListResponse> {
+  const response = await fetch("/api/v1/databases", { cache: "no-store" });
+  return readResponse<DatabaseListResponse>(response);
 }
 
 export async function submitQuery(payload: SubmitQueryRequest): Promise<QueryResponse> {
