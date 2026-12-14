@@ -83,6 +83,16 @@ export function ResultPanel({ query }: ResultPanelProps) {
             <strong>影响行数：{result.affected_rows}</strong>
           ) : null}
         </div>
+      ) : query.status === "rejected" ? (
+        <div className="empty-state">
+          <span className="empty-icon">↩</span>
+          <p>写操作已拒绝，SQL 未执行，数据库内容未因本次审批而改变。</p>
+        </div>
+      ) : query.status === "interrupted" ? (
+        <div className="empty-state">
+          <span className="empty-icon">Ⅱ</span>
+          <p>{query.error || "查询已中断；可通过 Thread ID 重新读取当前状态。"}</p>
+        </div>
       ) : query.error ? (
         <p className="error-copy">{query.error}</p>
       ) : (
