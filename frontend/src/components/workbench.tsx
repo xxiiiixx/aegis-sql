@@ -141,6 +141,7 @@ export function Workbench() {
         "approval.required",
         "approval.decision_submitted",
         "query.resync",
+        "query.snapshot",
         "query.completed",
         "query.rejected",
         "query.failed",
@@ -196,7 +197,11 @@ export function Workbench() {
             });
           }
 
-          if (eventName === "query.resync" || isTerminalEvent(eventName)) {
+          if (
+            eventName === "query.resync" ||
+            eventName === "query.snapshot" ||
+            isTerminalEvent(eventName)
+          ) {
             const restored = data as unknown as QueryResponse;
             if (restored.thread_id === id && typeof restored.status === "string") {
               setQuery(restored);
