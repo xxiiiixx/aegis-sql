@@ -67,8 +67,10 @@ export function Workbench() {
   const [error, setError] = useState<string | null>(null);
   const streamRef = useRef<EventSource | null>(null);
   const activeThreadRef = useRef<string | null>(null);
+  const connectionAttemptRef = useRef(0);
 
   const closeStream = useCallback(() => {
+    connectionAttemptRef.current += 1;
     streamRef.current?.close();
     streamRef.current = null;
   }, []);
@@ -97,6 +99,7 @@ export function Workbench() {
   const openThread = useCallback(
     async (id: string) => {
       closeStream();
+      const connectionAttempt = connectionAttemptRef.current;
       activeThreadRef.current = id;
       setThreadId(id);
       setQuery(null);
@@ -108,14 +111,20 @@ export function Workbench() {
       try {
         snapshot = await getQuery(id);
       } catch (loadError) {
-        if (activeThreadRef.current === id) {
+        if (
+          activeThreadRef.current === id &&
+          connectionAttemptRef.current === connectionAttempt
+        ) {
           setConnectionState("closed");
           setError(errorMessage(loadError));
         }
         return;
       }
 
-      if (activeThreadRef.current !== id) return;
+      if (
+        activeThreadRef.current !== id ||
+        connectionAttemptRef.current !== connectionAttempt
+      ) return;
       setQuery(snapshot);
       setDbId(snapshot.db_id);
       setQuestion(snapshot.question);
@@ -127,10 +136,16 @@ export function Workbench() {
       streamRef.current = source;
 
       source.onopen = () => {
-        if (activeThreadRef.current === id) setConnectionState("connected");
+        if (
+          activeThreadRef.current === id &&
+          connectionAttemptRef.current === connectionAttempt
+        ) setConnectionState("connected");
       };
       source.onerror = () => {
-        if (activeThreadRef.current !== id) return;
+        if (
+          activeThreadRef.current !== id ||
+          connectionAttemptRef.current !== connectionAttempt
+        ) return;
         setConnectionState(source.readyState === EventSource.CLOSED ? "closed" : "reconnecting");
       };
 
@@ -151,7 +166,10 @@ export function Workbench() {
 
       for (const eventName of eventNames) {
         source.addEventListener(eventName, (rawEvent) => {
-          if (activeThreadRef.current !== id) return;
+          if (
+            activeThreadRef.current !== id ||
+            connectionAttemptRef.current !== connectionAttempt
+          ) return;
           const messageEvent = rawEvent as MessageEvent<string>;
           let data: Record<string, unknown>;
           try {
