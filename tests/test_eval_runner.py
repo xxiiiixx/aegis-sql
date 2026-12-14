@@ -92,6 +92,8 @@ def test_execution_metrics_use_explicit_denominators():
     }
 
 
+@pytest.mark.integration
+@pytest.mark.bird
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 def test_run_gold_executes_and_reports_errors():
     rows, error = er.run_gold("california_schools", "SELECT COUNT(*) FROM schools")
