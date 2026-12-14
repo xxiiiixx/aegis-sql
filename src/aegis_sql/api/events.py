@@ -78,7 +78,7 @@ class QueryEventStream:
                         if self._closed:
                             return
                         await self._condition.wait_for(
-                            lambda: self._next_id - 1 > cursor or self._closed
+                            lambda cursor=cursor: self._next_id - 1 > cursor or self._closed
                         )
                         continue
                     close_after_batch = self._closed and pending[-1].id >= latest
