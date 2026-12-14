@@ -6,7 +6,7 @@ import type { FormEvent } from "react";
 import { ApprovalPanel } from "@/components/approval-panel";
 import { ProgressPanel } from "@/components/progress-panel";
 import { ResultPanel } from "@/components/result-panel";
-import { getQuery, submitApproval, submitQuery } from "@/lib/api";
+import { getDatabases, getQuery, submitApproval, submitQuery } from "@/lib/api";
 import type {
   ActivityItem,
   ApprovalDecision,
@@ -56,6 +56,9 @@ function errorMessage(error: unknown): string {
 
 export function Workbench() {
   const [dbId, setDbId] = useState("");
+  const [databases, setDatabases] = useState<string[]>([]);
+  const [databasesLoading, setDatabasesLoading] = useState(true);
+  const [databasesError, setDatabasesError] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
   const [query, setQuery] = useState<QueryResponse | null>(null);
   const [threadId, setThreadId] = useState<string | null>(null);
@@ -68,6 +71,19 @@ export function Workbench() {
   const streamRef = useRef<EventSource | null>(null);
   const activeThreadRef = useRef<string | null>(null);
   const connectionAttemptRef = useRef(0);
+
+  const loadDatabases = useCallback(async () => {
+    setDatabasesLoading(true);
+    setDatabasesError(null);
+    try {
+      const response = await getDatabases();
+      setDatabases(response.databases);
+    } catch (databaseError) {
+      setDatabasesError(errorMessage(databaseError));
+    } finally {
+      setDatabasesLoading(false);
+    }
+  }, []);
 
   const closeStream = useCallback(() => {
     connectionAttemptRef.current += 1;
@@ -239,6 +255,10 @@ export function Workbench() {
   );
 
   useEffect(() => {
+    void loadDatabases();
+  }, [loadDatabases]);
+
+  useEffect(() => {
     const recent = readRecentSessions();
     setSessions(recent);
     const requestedThread = new URLSearchParams(window.location.search).get("thread");
@@ -253,7 +273,7 @@ export function Workbench() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!dbId.trim() || !question.trim()) return;
+    if (!databases.includes(dbId) || !question.trim()) return;
 
     setSubmitting(true);
     setError(null);
@@ -378,16 +398,43 @@ export function Workbench() {
             <span className="composer-shortcut">TEXT → SQL</span>
           </div>
 
-          <label className="field-label" htmlFor="db-id">数据库 ID</label>
-          <input
+          <label className="field-label" htmlFor="db-id">数据库</label>
+          <select
             id="db-id"
             className="text-input"
-            value={dbId}
+            value={databases.includes(dbId) ? dbId : ""}
             onChange={(event) => setDbId(event.target.value)}
-            placeholder="例如：california_schools"
-            maxLength={128}
+            disabled={databasesLoading || databasesError !== null || databases.length === 0}
             required
-          />
+          >
+            <option value="" disabled>
+              {databasesLoading
+                ? "正在加载数据库…"
+                : databasesError
+                  ? "数据库列表加载失败"
+                  : databases.length === 0
+                    ? "未发现可用数据库"
+                    : "请选择数据库"}
+            </option>
+            {databases.map((databaseId) => (
+              <option key={databaseId} value={databaseId}>
+                {databaseId}
+              </option>
+            ))}
+          </select>
+          {databasesError ? (
+            <div className="database-load-error" role="alert">
+              <p>数据库列表加载失败：{databasesError}</p>
+              <button type="button" onClick={() => void loadDatabases()}>
+                重试
+              </button>
+            </div>
+          ) : null}
+          {!databasesLoading && !databasesError && databases.length === 0 ? (
+            <p className="database-empty">
+              未发现可用数据库，请检查 AEGIS_DATA_DIR 下的 dev_databases 目录。
+            </p>
+          ) : null}
 
           <label className="field-label question-label" htmlFor="query-question">自然语言问题</label>
           <textarea
@@ -406,7 +453,7 @@ export function Workbench() {
             <button
               className="button button-primary submit-button"
               type="submit"
-              disabled={submitting || !dbId.trim() || !question.trim()}
+              disabled={submitting || !databases.includes(dbId) || !question.trim()}
             >
               {submitting ? "提交中…" : "运行查询"}
               <span aria-hidden="true">↗</span>
