@@ -128,6 +128,29 @@ curl -X POST http://127.0.0.1:8000/api/v1/query \
 curl http://127.0.0.1:8000/api/v1/query/<thread_id>
 ~~~
 
+也可以通过 SSE 实时接收 Graph 进度与结果（`curl -N` 禁止客户端缓冲）：
+
+~~~bash
+curl -N http://127.0.0.1:8000/api/v1/query/<thread_id>/events
+~~~
+
+浏览器的 `EventSource` 会自动携带 `Last-Event-ID` 重连；其他客户端可在重连时显式传入：
+
+~~~bash
+curl -N -H "Last-Event-ID: 7" \
+  http://127.0.0.1:8000/api/v1/query/<thread_id>/events
+~~~
+
+SSE 使用逐查询递增的整数事件 ID。主要事件包括：
+
+- `query.started`：查询已接收。
+- `graph.node.started` / `graph.node.completed`：LangGraph 节点开始 / 完成；Selector、Guard、Execute、Reflection 等节点会附带经过筛选的公开字段。
+- `approval.required`：图暂停并等待人工审批；事件流保持打开，批准或拒绝后继续接收后续事件。
+- `approval.decision_submitted`：审批决定已提交。
+- `query.completed` / `query.rejected` / `query.failed`：终态结果。
+
+事件历史在当前服务进程内按查询保留最近 256 条；客户端携带有效游标重连时会重放后续事件。若游标已过期或服务重启导致历史丢失，服务会发送 `query.resync`，其中包含 Checkpointer 当前快照，然后继续推送新事件。当前是节点级进度流，不包含 LLM Token 级流式输出。
+
 如果状态为 `awaiting_approval`，先从状态响应的 `approval.approval_id` 读取审批 ID，再明确批准或拒绝。服务端不会接受客户端提交 SQL：
 
 ~~~bash
