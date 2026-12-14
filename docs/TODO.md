@@ -38,7 +38,8 @@
 ## P2：服务与产品化（等核心逻辑稳定后）
 
 - [x] FastAPI 应用入口与 lifespan：统一创建/关闭连接池、Checkpointer、Store 和 Graph；提供 GET /health。
-- [ ] 查询 API、任务状态 API 与 SSE 事件协议。
+- [x] 查询 API：POST /api/v1/query 调用现有 LangGraph；GET /api/v1/query/{thread_id} 读取 Checkpointer 状态。
+- [ ] SSE 事件协议与流式推送。
 - [ ] 审批详情、批准/拒绝与 Graph resume API。
 - [ ] Langfuse Trace 接入。
 - [ ] Next.js 工作台：会话、SQL、结果表格、图表和审批交互。
