@@ -69,6 +69,8 @@ async def test_selector_accepts_write_candidates_but_marks_them_for_approval():
     assert blocked["high_risk_reason"]
 
 
+@pytest.mark.integration
+@pytest.mark.bird
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 async def test_graph_with_fake_llm_produces_candidates_and_selection():
     """接上假模型后，主图应跑出两条候选并选出合法 SQL。"""
