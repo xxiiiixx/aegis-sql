@@ -139,12 +139,13 @@ guard_node = make_guard_node(get_settings().sql_hard_limit)
 execute_node = make_execute_node(get_settings().sql_hard_limit)
 
 
-def hitl_node(state: AgentState) -> dict:
-    """暂停图并审批具体 SQL；审批结果同时绑定 SQL 与数据库。"""
+def hitl_node(state: AgentState, config: RunnableConfig) -> dict:
+    """暂停图并审批具体 SQL；审批结果绑定线程、SQL 与数据库。"""
     pending_sql = state.get("pending_approval_sql") or ""
     pending_db_id = state.get("pending_approval_db_id") or ""
+    thread_id = str(config.get("configurable", {}).get("thread_id") or "")
     approval_id = hashlib.sha256(
-        f"{pending_db_id}\0{pending_sql}".encode()
+        f"{thread_id}\0{pending_db_id}\0{pending_sql}".encode()
     ).hexdigest()
     decision: Any = interrupt(
         {
