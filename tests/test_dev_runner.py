@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import signal
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 
-from scripts import dev
+MODULE_PATH = Path(__file__).resolve().parents[1] / "scripts" / "dev.py"
+MODULE_SPEC = importlib.util.spec_from_file_location("aegis_dev_runner", MODULE_PATH)
+if MODULE_SPEC is None or MODULE_SPEC.loader is None:
+    raise RuntimeError("Could not load scripts/dev.py for tests.")
+dev = importlib.util.module_from_spec(MODULE_SPEC)
+sys.modules[MODULE_SPEC.name] = dev
+MODULE_SPEC.loader.exec_module(dev)
 
 
 def test_build_services_uses_repository_root(tmp_path: Path) -> None:
