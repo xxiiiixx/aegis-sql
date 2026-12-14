@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
@@ -16,6 +18,7 @@ class StubGraph:
         self.outcome = outcome
         self.input_state = None
         self.config = None
+        self.finished = threading.Event()
         self.snapshot = SimpleNamespace(values={}, next=(), tasks=())
 
     async def ainvoke(self, state, config):
@@ -29,11 +32,19 @@ class StubGraph:
             next=("hitl",) if interrupts else (),
             tasks=tasks,
         )
+        self.finished.set()
         return result
 
     async def aget_state(self, config):
-        assert config == self.config
+        if self.config is not None:
+            assert config == self.config
         return self.snapshot
+
+
+class SlowStubGraph(StubGraph):
+    async def ainvoke(self, state, config):
+        await asyncio.sleep(0.2)
+        return await super().ainvoke(state, config)
 
 
 def _make_app(monkeypatch, tmp_path, graph):
@@ -61,7 +72,7 @@ def _add_database(tmp_path, db_id="sample_db"):
     return path
 
 
-def test_post_query_returns_result_and_get_reads_checkpoint(monkeypatch, tmp_path):
+def test_post_query_returns_task_id_and_get_reads_checkpoint(monkeypatch, tmp_path):
     _add_database(tmp_path)
     graph = StubGraph(
         {
@@ -92,23 +103,52 @@ def test_post_query_returns_result_and_get_reads_checkpoint(monkeypatch, tmp_pat
             },
         )
 
-        assert response.status_code == 200
-        body = response.json()
+        assert response.status_code == 202
+        accepted = response.json()
+        assert accepted["status"] == "running"
+        assert accepted["db_id"] == "sample_db"
+        assert accepted["question"] == "How many schools?"
+        assert accepted["sql"] is None
+        assert graph.finished.wait(timeout=2)
+        assert graph.config == {"configurable": {"thread_id": accepted["thread_id"]}}
+        assert graph.input_state["evidence"] == "use official count"
+
+        status = client.get(f"/api/v1/query/{accepted['thread_id']}")
+        assert status.status_code == 200
+        body = status.json()
         assert body["status"] == "completed"
-        assert body["db_id"] == "sample_db"
-        assert body["question"] == "How many schools?"
         assert body["sql"] == "SELECT COUNT(*) AS n FROM schools"
         assert body["result"]["rows"] == [[3]]
         assert body["summary"] == "共有 3 所学校。"
         assert body["approval"] is None
 
-        thread_id = body["thread_id"]
-        assert graph.config == {"configurable": {"thread_id": thread_id}}
-        assert graph.input_state["evidence"] == "use official count"
 
-        status = client.get(f"/api/v1/query/{thread_id}")
-        assert status.status_code == 200
-        assert status.json() == body
+def test_get_query_reports_running_before_first_checkpoint(monkeypatch, tmp_path):
+    _add_database(tmp_path)
+    graph = SlowStubGraph(
+        {
+            "selected_sql": "SELECT 1",
+            "sql_operation": "SELECT",
+            "exec_result": {"ok": True, "columns": ["1"], "rows": [[1]], "row_count": 1},
+        }
+    )
+    app = _make_app(monkeypatch, tmp_path, graph)
+
+    with TestClient(app) as client:
+        accepted = client.post(
+            "/api/v1/query",
+            json={"db_id": "sample_db", "question": "select one"},
+        )
+        assert accepted.status_code == 202
+        thread_id = accepted.json()["thread_id"]
+
+        running = client.get(f"/api/v1/query/{thread_id}")
+        assert running.status_code == 200
+        assert running.json()["status"] == "running"
+
+        assert graph.finished.wait(timeout=2)
+        completed = client.get(f"/api/v1/query/{thread_id}")
+        assert completed.json()["status"] == "completed"
 
 
 def test_query_rejects_path_traversal_and_unknown_database(monkeypatch, tmp_path):
@@ -177,20 +217,20 @@ def test_query_reports_pending_hitl_without_approving_it(monkeypatch, tmp_path):
     app = _make_app(monkeypatch, tmp_path, graph)
 
     with TestClient(app) as client:
-        response = client.post(
+        accepted = client.post(
             "/api/v1/query",
             json={"db_id": "sample_db", "question": "delete all schools"},
         )
-        assert response.status_code == 200
-        body = response.json()
+        assert accepted.status_code == 202
+        thread_id = accepted.json()["thread_id"]
+        assert graph.finished.wait(timeout=2)
+
+        status = client.get(f"/api/v1/query/{thread_id}")
+        assert status.status_code == 200
+        body = status.json()
         assert body["status"] == "awaiting_approval"
         assert body["approval"]["approval_id"] == "approval-token"
         assert body["approval"]["sql"] == "DELETE FROM schools"
-
-        status = client.get(f"/api/v1/query/{body['thread_id']}")
-        assert status.status_code == 200
-        assert status.json()["status"] == "awaiting_approval"
-        assert status.json()["approval"] == body["approval"]
 
 
 def test_query_reports_graph_execution_failure(monkeypatch, tmp_path):
@@ -207,10 +247,15 @@ def test_query_reports_graph_execution_failure(monkeypatch, tmp_path):
     app = _make_app(monkeypatch, tmp_path, graph)
 
     with TestClient(app) as client:
-        response = client.post(
+        accepted = client.post(
             "/api/v1/query",
             json={"db_id": "sample_db", "question": "select missing"},
         )
+        assert accepted.status_code == 202
+        thread_id = accepted.json()["thread_id"]
+        assert graph.finished.wait(timeout=2)
+
+        response = client.get(f"/api/v1/query/{thread_id}")
         assert response.status_code == 200
         assert response.json()["status"] == "failed"
         assert response.json()["error"] == "OperationalError: no such column"
