@@ -98,6 +98,13 @@ def _add_database(tmp_path, db_id="sample_db"):
     return path
 
 
+def _wait_for_job_cleanup(app, thread_id):
+    deadline = time.monotonic() + 2
+    while thread_id in app.state.query_jobs and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert thread_id not in app.state.query_jobs
+
+
 def test_post_query_returns_task_id_and_get_reads_checkpoint(monkeypatch, tmp_path):
     _add_database(tmp_path)
     graph = StubGraph(
@@ -137,6 +144,7 @@ def test_post_query_returns_task_id_and_get_reads_checkpoint(monkeypatch, tmp_pa
         assert accepted["sql"] is None
         assert response.headers["location"] == f"/api/v1/query/{accepted['thread_id']}"
         assert graph.finished.wait(timeout=2)
+        _wait_for_job_cleanup(app, thread_id)
         assert graph.config == {"configurable": {"thread_id": accepted["thread_id"]}}
         assert graph.input_state["evidence"] == "use official count"
 
@@ -174,6 +182,7 @@ def test_get_query_reports_running_before_first_checkpoint(monkeypatch, tmp_path
         assert running.json()["status"] == "running"
 
         assert graph.finished.wait(timeout=2)
+        _wait_for_job_cleanup(app, thread_id)
         completed = client.get(f"/api/v1/query/{thread_id}")
         assert completed.json()["status"] == "completed"
 
@@ -251,6 +260,7 @@ def test_query_reports_pending_hitl_without_approving_it(monkeypatch, tmp_path):
         assert accepted.status_code == 202
         thread_id = accepted.json()["thread_id"]
         assert graph.finished.wait(timeout=2)
+        _wait_for_job_cleanup(app, thread_id)
 
         status = client.get(f"/api/v1/query/{thread_id}")
         assert status.status_code == 200
@@ -281,6 +291,7 @@ def test_query_reports_graph_execution_failure(monkeypatch, tmp_path):
         assert accepted.status_code == 202
         thread_id = accepted.json()["thread_id"]
         assert graph.finished.wait(timeout=2)
+        _wait_for_job_cleanup(app, thread_id)
 
         response = client.get(f"/api/v1/query/{thread_id}")
         assert response.status_code == 200
