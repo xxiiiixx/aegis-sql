@@ -64,6 +64,8 @@ async def test_insight_node_writes_summary_and_chart():
     assert out["echarts_option"] is not None
 
 
+@pytest.mark.integration
+@pytest.mark.bird
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 async def test_full_graph_ends_with_insight():
     """整图跑完后应带上 insight_summary（三处模型调用：两个 Worker + 一次总结）。"""
