@@ -32,6 +32,29 @@ def sqlite_database_path(root: Path, db_id: str) -> Path:
     return path
 
 
+def discover_databases(root: Path) -> list[str]:
+    """Discover available SQLite databases without opening or modifying their contents.
+    Input: root (BIRD Mini-Dev root containing dev_databases/)
+    Output: sorted database IDs whose matching SQLite file exists
+    Steps:
+      ├─ 1. Return an empty list when dev_databases/ is absent
+      ├─ 2. Keep only directories with a valid database ID
+      └─ 3. Require <db_id>/<db_id>.sqlite before returning the ID
+    """
+    database_root = root / "dev_databases"
+    if not database_root.is_dir():
+        return []
+
+    databases = []
+    for directory in database_root.iterdir():
+        if not directory.is_dir() or not DB_ID_RE.fullmatch(directory.name):
+            continue
+        if (directory / f"{directory.name}.sqlite").is_file():
+            databases.append(directory.name)
+
+    return sorted(databases)
+
+
 def read_text_with_fallback(path: Path) -> str:
     """Decode BIRD CSV text using UTF-8-BOM, CP1252, then Latin-1."""
     raw = path.read_bytes()
