@@ -304,12 +304,13 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(status_code=404, detail="Query not found")
             task = job.get("task")
             running = task is not None and not task.done()
+            error = job.get("error")
             return QueryResponse(
                 thread_id=thread_key,
-                status="running" if running else "failed",
+                status="failed" if error or not running else "running",
                 db_id=job["db_id"],
                 question=job["question"],
-                error=job.get("error") or (None if running else "Query did not produce a checkpoint"),
+                error=error or (None if running else "Query did not produce a checkpoint"),
             )
 
         task = job.get("task") if job else None
