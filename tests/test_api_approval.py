@@ -6,7 +6,6 @@ import hashlib
 import threading
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from uuid import UUID
 
 from fastapi.testclient import TestClient
 from langgraph.types import Command
