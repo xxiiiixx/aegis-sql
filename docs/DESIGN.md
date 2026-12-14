@@ -198,6 +198,8 @@ GitHub Actions 对 Python 3.12 执行锁定依赖安装、Ruff 和 pytest。需�
 
 `tests/test_api_hitl_e2e.py` 使用真实编译的 LangGraph 主图、Mock LLM、MemorySaver 和临时 SQLite 数据库，贯通 FastAPI 查询提交、SQL 生成、Guard、interrupt、HTTP approve / reject、Command resume 与真实 SQLite 写入。批准用例验证恢复后重新经过 Guard 并提交 DELETE；拒绝用例验证图结束且数据库内容不变。该测试不依赖真实 LLM API、PostgreSQL 或 BIRD 数据。
 
+`tests/test_graph_selfheal_e2e.py` 使用真实编译的 LangGraph 主图、脚本化 Mock LLM 和临时 SQLite 数据库，验证 SQL 通过 Guard 后发生真实 SQLite 运行时错误、Reflection 收到错误并修正 SQL、修正 SQL 再次经过 Guard 后成功执行。另以 `max_retry=1` 验证最多执行一次重试，耗尽后进入 fallback。该测试不依赖真实 LLM API、PostgreSQL 或 BIRD 数据。
+
 ### 6.2 评测入口
 
 - evals/eval_runner.py：BIRD Mini-Dev SQL 执行结果对比，支持 G0–G3 消融配置、分层抽样和并发。
