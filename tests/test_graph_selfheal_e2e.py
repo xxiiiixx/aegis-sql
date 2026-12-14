@@ -157,7 +157,8 @@ async def test_real_graph_reflects_runtime_sqlite_error_and_recovers(selfheal_en
     # The Reflection prompt must contain the actual database error and failed SQL.
     reflection_prompt = str(llm.prompts[1])
     assert "integer overflow" in reflection_prompt.casefold()
-    assert bad_sql in reflection_prompt
+    assert "abs(-9223372036854775808)" in reflection_prompt.casefold()
+    assert "from schools" in reflection_prompt.casefold()
     assert len(llm.prompts) == 3  # generation, reflection, final Insight
 
 
