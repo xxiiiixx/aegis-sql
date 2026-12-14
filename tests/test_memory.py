@@ -38,6 +38,8 @@ def test_index_config_degrades_without_embedding():
     assert cfg == {"dims": settings.embedding_dims, "embed": embed}
 
 
+@pytest.mark.integration
+@pytest.mark.postgres
 @pytest.mark.skipif(not _pg_up(), reason="本地 PostgreSQL 未启动")
 async def test_memory_checkpoint_roundtrip_and_close():
     """写入一次 checkpoint 并能读回历史；退出上下文后连接池应关闭。"""

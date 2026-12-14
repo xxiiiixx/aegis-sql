@@ -38,6 +38,10 @@ def test_hashing_embed_is_deterministic_and_normalized():
         hashing_embed(dims=0)
 
 
+@pytest.mark.integration
+@pytest.mark.bird
+@pytest.mark.postgres
+@pytest.mark.pgvector
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 @pytest.mark.skipif(not _pg_up(), reason="本地 PostgreSQL 未启动")
 async def test_build_vector_index_and_search():
@@ -53,6 +57,10 @@ async def test_build_vector_index_and_search():
         assert scores == sorted(scores, reverse=True)
 
 
+@pytest.mark.integration
+@pytest.mark.bird
+@pytest.mark.postgres
+@pytest.mark.pgvector
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 @pytest.mark.skipif(not _pg_up(), reason="本地 PostgreSQL 未启动")
 async def test_vector_search_isolated_by_namespace():

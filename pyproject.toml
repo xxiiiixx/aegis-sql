@@ -42,6 +42,12 @@ dev = [
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+markers = [
+    "integration: requires external datasets or services",
+    "bird: requires the local BIRD Mini-Dev dataset",
+    "postgres: requires a running PostgreSQL service",
+    "pgvector: requires PostgreSQL with pgvector and the BIRD dataset",
+]
 
 [tool.ruff]
 line-length = 100

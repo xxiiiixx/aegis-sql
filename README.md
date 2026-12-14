@@ -138,12 +138,32 @@ curl -X POST http://127.0.0.1:8000/api/v1/query/<thread_id>/approval \
 
 将 `decision` 改为 `reject` 可拒绝该操作。审批请求返回 HTTP 202，之后继续轮询同一个 thread_id；拒绝完成后状态为 `rejected`。
 
-运行静态检查和单元测试：
+运行静态检查和纯单元测试（不需要 BIRD 或 PostgreSQL）：
 
 ~~~bash
 uv run ruff check .
-uv run pytest -q
+uv run pytest -q -m "not integration"
 ~~~
+
+测试按资源依赖分类，仍保留单个测试的资源检查，缺少数据或服务时会安全跳过：
+
+~~~bash
+# 全部当前可运行的测试（缺少外部资源的测试自动跳过）
+uv run pytest -q
+
+# BIRD 数据集测试（不包含 pgvector 联合测试）
+uv run pytest -q -m "bird and not pgvector"
+
+# PostgreSQL 服务测试（不需要 BIRD 数据）
+uv run pytest -q -m "postgres and not bird"
+
+# BIRD + PostgreSQL + pgvector 联合测试
+uv run pytest -q -m pgvector
+~~~
+
+pytest 标记说明：`integration` 表示依赖外部资源；`bird` 表示依赖本地 BIRD Mini-Dev 数据；`postgres` 表示依赖 PostgreSQL；`pgvector` 表示同时依赖 BIRD 数据和启用 pgvector 的 PostgreSQL。
+
+GitHub Actions 将纯单元测试与 PostgreSQL 集成测试分开运行，并收集集成测试清单。BIRD 数据不随仓库分发，因此 BIRD 与 pgvector 联合测试需在准备好数据集的环境中运行。
 
 HITL 端到端测试位于 `tests/test_api_hitl_e2e.py`：使用真实编译的 LangGraph、Mock LLM、MemorySaver 和临时 SQLite 数据库，不需要真实 LLM API、PostgreSQL 或 BIRD 数据。可单独运行：
 
