@@ -165,7 +165,7 @@ SQL_WRITE_ENABLED_DB_IDS=customer_db,inventory_db
 | PostgreSQL + pgvector | Checkpoint、Store 与可选向量检索 |
 | Pydantic Settings | .env / 环境变量配置 |
 | FastAPI / Uvicorn | 应用工厂、lifespan、进程级 Graph / Memory 初始化、GET /health 已实现 |
-| sse-starlette | 已声明依赖，SSE 事件接口尚未实现 |
+| sse-starlette | FastAPI 查询进度 SSE：节点生命周期、审批等待/决定、终态事件与断线重放 |
 | Langfuse | 已声明依赖，当前没有接入 Trace |
 
 配置统一从 config.py::get_settings() 读取。Embedding Key 默认空字符串；配置不齐时不启用向量 Embedding。
