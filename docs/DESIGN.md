@@ -6,7 +6,7 @@
 
 AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究原型。它将自然语言问题转换成 SQLite SQL，并通过 Schema 检索、SQL 生成、静态安全检查、只读查询或审批写入、自愈和结果摘要形成一条可测试的 Agent 流程。
 
-当前重点是验证 Agent 与检索/执行算法，不是已经完成的企业级 Web 产品。FastAPI 应用入口、资源生命周期、健康检查、异步查询提交、Checkpointer 状态查询、HITL 审批恢复 API 和节点级 SSE 已实现；Next.js 工作台基础版已加入，但仍需本地安装依赖并完成 TypeScript / production build 验证。Langfuse Trace 与身份认证仍未实现。
+当前重点是验证 Agent 与检索/执行算法，不是已经完成的企业级 Web 产品。FastAPI 应用入口、资源生命周期、健康检查、异步查询提交、Checkpointer 状态查询、HITL 审批恢复 API 和节点级 SSE 已实现；Next.js 工作台基础版已加入，且本地依赖、TypeScript 与 production build 已验证。Langfuse Trace 与身份认证仍未实现。
 
 ## 2. 当前实现状态
 
@@ -23,7 +23,7 @@ AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究�
 | Insight | LLM 生成文字摘要；按结果形状生成简单 ECharts 柱状图配置 | 工作台展示摘要和图表配置 JSON；尚未接入 ECharts 渲染 |
 | 持久化 | open_memory() 封装共享 PostgreSQL 连接池、AsyncPostgresSaver 与 AsyncPostgresStore | 已由 FastAPI lifespan 在进程级统一管理 |
 | Web 服务入口 | FastAPI create_app()、lifespan、共享 LLM / Graph 初始化、查询 / 状态 / SSE / 审批 API | 启动要求 LLM_API_KEY 与 PostgreSQL 可用；没有身份认证，不应暴露到不可信网络 |
-| 前端 | Next.js App Router + TypeScript 单页工作台；查询提交、SSE 进度、SQL / 结果展示、HITL 决策与 Thread 恢复 | 基础版代码已加入；依赖安装、TypeScript 和 production build 尚待本地验证；无登录、数据库发现和图表渲染 |
+| 前端 | Next.js App Router + TypeScript 单页工作台；查询提交、SSE 进度、SQL / 结果展示、HITL 决策与 Thread 恢复 | 本地依赖、TypeScript 和 production build 已验证；无登录、数据库发现和图表渲染 |
 | 评测 | BIRD EX 跑批、Schema Recall 脚本、G0–G3 配置 | 评测结果需结合配置、样本和运行方差解释 |
 
 ## 3. 当前代码架构
@@ -208,7 +208,7 @@ POST 查询接口创建当前服务进程内的 asyncio 后台任务并立即返
 
 最近查询列表只在浏览器 localStorage 保存 thread_id、db_id、问题和状态摘要；查询状态与结果仍以服务端 PostgreSQL Checkpointer 为准。前端不连接 SQLite、不提交 SQL、不自行判断 SQL 是否安全。身份认证未实现，因此前后端都只适合本地可信开发环境。
 
-运行要求 Node.js 20.9+；进入 `frontend/` 后执行 `cp .env.example .env.local`、`npm install`、`npm run dev`。首次安装会生成 `package-lock.json`，应提交锁文件以保证依赖可复现。前端依赖、TypeScript 检查与 production build 已在本地验证；可从仓库根目录执行 `python3 scripts/dev.py` 同时启动 API 与 Web。脚本分别在仓库根目录和 `frontend/` 启动服务，Ctrl+C 或任一服务退出时会清理两个进程组及其子进程，不会自动安装依赖。
+运行要求 Node.js 20.9+；首次配置前端时，在 `frontend/` 执行 `cp .env.example .env.local` 和 `npm ci`，再执行 `npm run dev`。`frontend/package-lock.json` 已纳入版本控制，新环境使用 `npm ci` 按锁文件安装依赖。前端依赖、TypeScript 检查与 production build 已在本地验证；可从仓库根目录执行 `python3 scripts/dev.py` 同时启动 API 与 Web。脚本分别在仓库根目录和 `frontend/` 启动服务，Ctrl+C 或任一服务退出时会清理两个进程组及其子进程，不会自动安装依赖。
 
 ## 6. 测试与评测
 
