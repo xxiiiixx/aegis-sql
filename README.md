@@ -2,7 +2,7 @@
 
 AegisSQL 是一个基于 LangGraph 的 Text-to-SQL 研究原型：将自然语言问题转换为 SQLite SQL，并通过 Schema 检索、SQL 安全检查、只读查询或审批写入和错误自愈生成结果摘要。当前主要以 BIRD Mini-Dev 作为开发与评测数据集，BIRD 数据库始终只读。
 
-> **项目状态：研究原型，尚不是可直接部署的 Web 产品。** 当前有 LangGraph Agent、RAG、SQLite MCP 工具、PostgreSQL 记忆封装和评测脚本；FastAPI 应用入口、资源生命周期管理、异步查询、Checkpointer 状态查询、HITL 审批/恢复 API 与节点级 SSE 已实现；Next.js 工作台基础版已加入，仍需本地安装依赖并完成构建验证。身份认证尚未实现，不应直接暴露到不可信网络。
+> **项目状态：研究原型，尚不是可直接部署的 Web 产品。** 当前有 LangGraph Agent、RAG、SQLite MCP 工具、PostgreSQL 记忆封装和评测脚本；FastAPI 应用入口、资源生命周期管理、异步查询、Checkpointer 状态查询、HITL 审批/恢复 API 与节点级 SSE 已实现；Next.js 工作台基础版已加入，已完成本地依赖安装、TypeScript 检查和 production build 验证。身份认证尚未实现，不应直接暴露到不可信网络。
 
 ## 已实现能力
 
@@ -58,6 +58,8 @@ aegis-sql/
 │   ├── src/app/                  # Next.js App Router 页面与样式
 │   ├── src/components/           # 工作台、审批、进度和结果组件
 │   └── package.json
+├── scripts/
+│   └── dev.py                   # 一键启动 FastAPI 与 Next.js
 ├── src/aegis_sql/
 │   ├── api/
 │   │   └── app.py                # FastAPI app factory、lifespan、查询、状态与审批路由
@@ -107,6 +109,14 @@ BIRD Mini-Dev 数据不随仓库分发。评测前需准备以下文件：
 
 ## 常用命令
 
+一键启动 API 与 Web 工作台（macOS / Linux；要求 uv、Node.js 20.9+，并已在 `frontend/` 安装 npm 依赖）：
+
+~~~bash
+python3 scripts/dev.py
+~~~
+
+脚本会从仓库根目录启动 `uv run aegis-sql`，并从 `frontend/` 启动 `npm run dev`；两边日志分别标记为 `[API]` 和 `[WEB]`。按 Ctrl+C 会同时停止两个服务及其子进程；任一服务退出或启动失败时，另一个也会被停止。脚本不会运行 `npm install` / `npm ci`；Python 环境仍由 `uv run` 按项目配置管理。
+
 启动 API 服务（需要可用的 PostgreSQL，以及已配置的 `LLM_API_KEY`）：
 
 ~~~bash
@@ -124,11 +134,11 @@ curl http://127.0.0.1:8000/health
 ~~~bash
 cd frontend
 cp .env.example .env.local
-npm install
+npm ci
 npm run dev
 ~~~
 
-打开 `http://127.0.0.1:3000`。默认通过 Next.js Rewrite 将 `/api/*` 与 `/health` 代理到 `http://127.0.0.1:8000`；如 API 地址不同，在 `frontend/.env.local` 中设置 `AEGIS_API_BASE_URL`。首次 `npm install` 会生成 `package-lock.json`，请将锁文件一并提交以固定前端依赖。
+打开 `http://127.0.0.1:3000`。默认通过 Next.js Rewrite 将 `/api/*` 与 `/health` 代理到 `http://127.0.0.1:8000`；如 API 地址不同，在 `frontend/.env.local` 中设置 `AEGIS_API_BASE_URL`。`frontend/package-lock.json` 已纳入版本控制；新环境使用 `npm ci` 按锁文件安装依赖。
 
 提交一次自然语言查询（`db_id` 必须是 `AEGIS_DATA_DIR/minidev/MINIDEV/dev_databases/` 下已存在的数据库）：
 
@@ -246,7 +256,7 @@ uv run python -m aegis_sql.mcp_server.sqlite_server
 - SQL AST 层允许 SELECT 自动执行；INSERT / UPDATE / DELETE 与普通表 CREATE / DROP / ALTER TABLE 需要审批。
 - SELECT 始终使用 mode=ro；审批写入使用独立 mode=rw 事务通道，只允许 SQL_WRITE_ENABLED_DB_IDS 白名单中的非 BIRD 数据库。
 - BIRD 数据库始终只读。ATTACH / DETACH / PRAGMA / load_extension、临时表和未支持 DDL 始终拒绝。
-- 审批 ID 绑定 thread_id、SQL 与 db_id；审批 API 只接受当前 Checkpointer 中待处理的 approval_id 和 approve / reject 决策，不接受客户端提交 SQL。批准后重新经过 Guard；审批写入执行器不作为 MCP 工具暴露。当前没有身份认证，服务仅适合本机回环访问；仍无前端审批 UI。
+- 审批 ID 绑定 thread_id、SQL 与 db_id；审批 API 只接受当前 Checkpointer 中待处理的 approval_id 和 approve / reject 决策，不接受客户端提交 SQL。批准后重新经过 Guard；审批写入执行器不作为 MCP 工具暴露。Next.js 工作台提供审批界面，但当前没有身份认证，服务仅适合本机回环访问。
 
 配置示例：
 
