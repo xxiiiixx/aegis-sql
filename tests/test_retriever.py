@@ -20,6 +20,8 @@ def _pg_up() -> bool:
         return False
 
 
+@pytest.mark.integration
+@pytest.mark.bird
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 def test_expand_foreign_keys_adds_join_neighbours():
     """account 表的外键邻居应包含 district（account.district_id → district）。"""
@@ -27,6 +29,8 @@ def test_expand_foreign_keys_adds_join_neighbours():
     assert "district" in added
 
 
+@pytest.mark.integration
+@pytest.mark.bird
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 def test_expand_respects_max_add():
     added = expand_foreign_keys("financial", ["account", "disp"], max_add=2)
@@ -40,6 +44,8 @@ def test_extract_terms_drops_stopwords_and_short_tokens():
     assert all(len(t) >= 3 for t in terms)
 
 
+@pytest.mark.integration
+@pytest.mark.bird
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 async def test_retrieve_degrades_without_store():
     """没有 store 时只走 BM25，不应抛错，debug 里应标明向量为空。"""
@@ -49,6 +55,10 @@ async def test_retrieve_degrades_without_store():
     assert result.debug["bm25"]
 
 
+@pytest.mark.integration
+@pytest.mark.bird
+@pytest.mark.postgres
+@pytest.mark.pgvector
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 @pytest.mark.skipif(not _pg_up(), reason="本地 PostgreSQL 未启动")
 async def test_retrieve_with_vector_and_values():
@@ -69,6 +79,8 @@ async def test_retrieve_with_vector_and_values():
     assert result.debug["vector"]
     assert result.value_hints
 
+@pytest.mark.integration
+@pytest.mark.bird
 @pytest.mark.skipif(not DATA_OK, reason="BIRD 数据未下载")
 def test_expand_reaches_two_hop_neighbour():
     """外键扩展要能走到 2 跳：financial #234 需要 account→disp→client。"""
