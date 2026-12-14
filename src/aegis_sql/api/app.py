@@ -1,7 +1,8 @@
-"""FastAPI application, query endpoints, and process-wide resource lifecycle."""
+"""FastAPI application, background query jobs, and process-wide resource lifecycle."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
@@ -103,6 +104,7 @@ def _query_response(
     *,
     interrupts: Iterable[Any] = (),
     next_nodes: Iterable[str] = (),
+    running: bool = False,
 ) -> QueryResponse:
     """Map internal graph state to the versioned HTTP response contract."""
     interrupt_payloads = _interrupt_values(interrupts)
@@ -110,18 +112,27 @@ def _query_response(
         (item for item in interrupt_payloads if item.get("type") == "approve_sql"),
         None,
     )
-    approval = ApprovalInfo(**{
-        key: approval_payload.get(key)
-        for key in ("approval_id", "db_id", "sql", "operation", "reason")
-    }) if approval_payload else None
+    approval = (
+        ApprovalInfo(
+            **{
+                key: approval_payload.get(key)
+                for key in ("approval_id", "db_id", "sql", "operation", "reason")
+            }
+        )
+        if approval_payload
+        else None
+    )
 
     result = state.get("exec_result")
     if approval is not None:
         status: QueryStatus = "awaiting_approval"
     elif interrupt_payloads:
         status = "interrupted"
-    elif tuple(next_nodes):
+    elif running:
         status = "running"
+    elif tuple(next_nodes):
+        # The checkpoint has pending graph nodes but no live worker in this process.
+        status = "interrupted"
     elif state.get("exec_error") or (isinstance(result, dict) and result.get("ok") is False):
         status = "failed"
     elif isinstance(result, dict) and result.get("ok") is True:
@@ -142,6 +153,24 @@ def _query_response(
         error=state.get("exec_error"),
         approval=approval,
     )
+
+
+async def _run_query(app: FastAPI, thread_id: str, graph_input: dict, config: dict) -> None:
+    """Run one graph in the background; durable graph state is written by the checkpointer."""
+    job = app.state.query_jobs[thread_id]
+    try:
+        await app.state.graph.ainvoke(graph_input, config=config)
+    except asyncio.CancelledError:
+        job["error"] = "Query cancelled because the service is shutting down"
+        raise
+    except Exception:
+        logger.exception("Query graph failed (thread_id=%s)", thread_id)
+        job["error"] = "Query execution failed"
+    else:
+        # Completed and interrupted runs are both represented by the LangGraph checkpoint.
+        app.state.query_jobs.pop(thread_id, None)
+    finally:
+        job["task"] = None
 
 
 def _build_llm(settings: Settings) -> ChatOpenAI:
@@ -176,9 +205,20 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
             app.state.settings = runtime_settings
             app.state.memory = memory
             app.state.graph = graph
+            app.state.query_jobs = {}
             try:
                 yield
             finally:
+                pending = [
+                    job["task"]
+                    for job in app.state.query_jobs.values()
+                    if job.get("task") is not None and not job["task"].done()
+                ]
+                for task in pending:
+                    task.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+                app.state.query_jobs.clear()
                 app.state.graph = None
                 app.state.memory = None
                 app.state.settings = None
@@ -198,12 +238,12 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
     @app.post(
         "/api/v1/query",
         response_model=QueryResponse,
-        status_code=200,
+        status_code=202,
         tags=["query"],
-        summary="Run a Text-to-SQL query",
+        summary="Start a Text-to-SQL query",
     )
     async def submit_query(payload: QueryRequest, request: Request) -> QueryResponse:
-        """Run one query with a server-generated, isolated LangGraph thread."""
+        """Schedule one query with a server-generated, isolated LangGraph thread."""
         runtime_settings: Settings = request.app.state.settings
         try:
             sqlite_database_path(minidev_root(runtime_settings.aegis_data_dir), payload.db_id)
@@ -212,19 +252,33 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
 
         thread_id = str(uuid4())
         config = {"configurable": {"thread_id": thread_id}}
+        request.app.state.query_jobs[thread_id] = {
+            "db_id": payload.db_id,
+            "question": payload.question,
+            "task": None,
+            "error": None,
+        }
         try:
-            state = await request.app.state.graph.ainvoke(
-                new_state(payload.db_id, payload.question, payload.evidence),
-                config=config,
+            task = asyncio.create_task(
+                _run_query(
+                    request.app,
+                    thread_id,
+                    new_state(payload.db_id, payload.question, payload.evidence),
+                    config,
+                ),
+                name=f"aegis-query-{thread_id}",
             )
         except Exception:
-            logger.exception("Query graph failed (thread_id=%s)", thread_id)
-            raise HTTPException(status_code=502, detail="Query execution failed") from None
+            request.app.state.query_jobs.pop(thread_id, None)
+            logger.exception("Could not schedule query (thread_id=%s)", thread_id)
+            raise HTTPException(status_code=503, detail="Query service is unavailable") from None
 
-        return _query_response(
-            thread_id,
-            state,
-            interrupts=state.get("__interrupt__", ()),
+        request.app.state.query_jobs[thread_id]["task"] = task
+        return QueryResponse(
+            thread_id=thread_id,
+            status="running",
+            db_id=payload.db_id,
+            question=payload.question,
         )
 
     @app.get(
@@ -234,8 +288,10 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
         summary="Get a query checkpoint and its current status",
     )
     async def get_query(thread_id: UUID, request: Request) -> QueryResponse:
-        """Read the persisted state; active threads report running or awaiting approval."""
-        config = {"configurable": {"thread_id": str(thread_id)}}
+        """Read the persisted state, falling back to the live job before its first checkpoint."""
+        thread_key = str(thread_id)
+        job = request.app.state.query_jobs.get(thread_key)
+        config = {"configurable": {"thread_id": thread_key}}
         try:
             snapshot = await request.app.state.graph.aget_state(config)
         except Exception:
@@ -243,14 +299,29 @@ def create_app(*, settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=500, detail="Unable to read query state") from None
 
         if not snapshot.values:
-            raise HTTPException(status_code=404, detail="Query not found")
+            if job is None:
+                raise HTTPException(status_code=404, detail="Query not found")
+            task = job.get("task")
+            running = task is not None and not task.done()
+            return QueryResponse(
+                thread_id=thread_key,
+                status="running" if running else "failed",
+                db_id=job["db_id"],
+                question=job["question"],
+                error=job.get("error") or (None if running else "Query did not produce a checkpoint"),
+            )
 
-        interrupts = _snapshot_interrupts(snapshot)
-        return _query_response(
-            str(thread_id),
+        task = job.get("task") if job else None
+        running = task is not None and not task.done()
+        response = _query_response(
+            thread_key,
             snapshot.values,
-            interrupts=interrupts,
+            interrupts=_snapshot_interrupts(snapshot),
             next_nodes=snapshot.next,
+            running=running,
         )
+        if job and job.get("error"):
+            response = response.model_copy(update={"status": "failed", "error": job["error"]})
+        return response
 
     return app
