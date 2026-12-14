@@ -149,7 +149,7 @@ SSE 使用逐查询递增的整数事件 ID。主要事件包括：
 - `approval.decision_submitted`：审批决定已提交。
 - `query.completed` / `query.rejected` / `query.failed`：终态结果。
 
-事件历史在当前服务进程内按查询保留最近 256 条；客户端携带有效游标重连时会重放后续事件。若游标已过期或服务重启导致历史丢失，服务会发送 `query.resync`，其中包含 Checkpointer 当前快照，然后继续推送新事件。当前是节点级进度流，不包含 LLM Token 级流式输出。
+事件历史在当前服务进程内按查询保留最近 256 条；客户端携带有效游标重连时会重放后续事件。若游标已过期或服务重启导致历史丢失，服务会发送 `query.resync`，其中包含 Checkpointer 当前快照，然后继续推送新事件。客户端收到 `query.completed`、`query.rejected`、`query.failed` 或 `query.interrupted` 后应关闭 EventSource，避免浏览器对已结束的流自动重连。当前是节点级进度流，不包含 LLM Token 级流式输出。
 
 如果状态为 `awaiting_approval`，先从状态响应的 `approval.approval_id` 读取审批 ID，再明确批准或拒绝。服务端不会接受客户端提交 SQL：
 
