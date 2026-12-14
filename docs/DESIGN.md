@@ -1,12 +1,12 @@
 # AegisSQL：系统设计与实现状态
 
-> 最近核对：2026-12-13，基于 GitHub main 分支。本文区分**当前已实现**与**未来规划**；依赖已声明不代表功能已经接入。
+> 最近核对：2026-12-14，基于当前仓库实现。本文区分**当前已实现**与**未来规划**；依赖已声明不代表功能已经接入。
 
 ## 1. 项目定位
 
 AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究原型。它将自然语言问题转换成 SQLite SQL，并通过 Schema 检索、SQL 生成、静态安全检查、只读查询或审批写入、自愈和结果摘要形成一条可测试的 Agent 流程。
 
-当前重点是验证 Agent 与检索/执行算法，不是已经完成的企业级 Web 产品。FastAPI、SSE、Langfuse 和 Next.js 目前属于后续规划。
+当前重点是验证 Agent 与检索/执行算法，不是已经完成的企业级 Web 产品。FastAPI 应用入口、资源生命周期和健康检查已实现；查询 API、SSE、审批 API、Langfuse 和 Next.js 仍属于后续规划。
 
 ## 2. 当前实现状态
 
@@ -15,15 +15,16 @@ AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究�
 | 配置 | config.py 使用 Pydantic Settings 读取 .env 和环境变量 | get_settings() 有进程内缓存；改环境变量后需重启进程或清缓存 |
 | Schema RAG | BM25、可选向量召回、RRF、外键扩展；主图同时保留完整表列 Catalog | 向量检索需要配置 Embedding 并构建索引 |
 | Value RAG | SQLite FTS5 值索引与查询词匹配 | 提示按 table.column 聚合，避免跨表同名列混淆 |
-| SQL 生成 | LangGraph Send 派生 decompose 与 execution_plan 两个 Worker | Selector 的候选等价比较仍需加强 |
+| SQL 生成 | LangGraph Send 派生 decompose 与 execution_plan 两个 Worker | 只有完整预览的列结构、行数、数据和排序语义均一致时才跳过 Judge；其他情况交给 LLM Judge |
 | SQL Guard | SELECT 直接通过；DML 与 CREATE / DROP / ALTER TABLE 需要审批；ATTACH / DETACH / PRAGMA 等硬拒绝 | Selector 与 Guard 均使用完整 Schema Catalog；查询及写入目标表/列均在执行前校验 |
 | SQLite 执行 | SELECT 使用 mode=ro；审批写入使用 mode=rw、事务、超时 Progress Handler 与 SQLite Authorizer | 写入仅对 SQL_WRITE_ENABLED_DB_IDS 中的非 BIRD 数据库开放；MCP 仍只暴露只读执行工具 |
 | 自愈 | 执行失败后 Reflection，随后固定回到 Guard | 执行成功但返回零行时作为合法结果进入 Insight |
 | HITL | 图内 interrupt()；写操作审批绑定 SQL / db_id，批准后回 Guard 复核 | 没有 FastAPI resume 接口或 UI；BIRD 与危险操作始终拒绝 |
 | Insight | LLM 生成文字摘要；按结果形状生成简单 ECharts 柱状图配置 | 没有前端负责渲染 |
-| 持久化 | open_memory() 封装共享 PostgreSQL 连接池、AsyncPostgresSaver 与 AsyncPostgresStore | 尚未由 Web 应用 lifespan 统一管理 |
+| 持久化 | open_memory() 封装共享 PostgreSQL 连接池、AsyncPostgresSaver 与 AsyncPostgresStore | 已由 FastAPI lifespan 在进程级统一管理 |
+| Web 服务入口 | FastAPI create_app()、lifespan、共享 LLM / Graph 初始化、GET /health | 启动要求 LLM_API_KEY 与 PostgreSQL 可用；目前没有查询、任务、SSE 或审批路由 |
 | 评测 | BIRD EX 跑批、Schema Recall 脚本、G0–G3 配置 | 评测结果需结合配置、样本和运行方差解释 |
-| Web API / 前端 | FastAPI 等依赖已声明 | FastAPI 应用、SSE 路由、审批 API、Next.js 前端均未实现 |
+| 前端 | 尚未实现 | Next.js 工作台与交互尚未实现 |
 
 ## 3. 当前代码架构
 
@@ -31,6 +32,8 @@ AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究�
 
 ~~~text
 src/aegis_sql/
+├── api/
+│   └── app.py                # FastAPI app factory、lifespan 与健康检查
 ├── config.py                 # 统一运行配置
 ├── graph/
 │   ├── builder.py             # build_graph()：唯一主图编译入口
@@ -162,12 +165,13 @@ SQL_WRITE_ENABLED_DB_IDS=customer_db,inventory_db
 | FastMCP | 暴露 SQLite Schema / Value / Query 工具 |
 | PostgreSQL + pgvector | Checkpoint、Store 与可选向量检索 |
 | Pydantic Settings | .env / 环境变量配置 |
-| FastAPI / Uvicorn / sse-starlette | 已声明依赖，当前没有应用入口或路由 |
+| FastAPI / Uvicorn | 应用工厂、lifespan、进程级 Graph / Memory 初始化、GET /health 已实现 |
+| sse-starlette | 已声明依赖，SSE 事件接口尚未实现 |
 | Langfuse | 已声明依赖，当前没有接入 Trace |
 
 配置统一从 config.py::get_settings() 读取。Embedding Key 默认空字符串；配置不齐时不启用向量 Embedding。
 
-当前仓库没有 FastAPI 启动入口。pyproject.toml 中的 aegis-sql console script 仍指向 __init__.py::main() 的占位实现，不应当作 Agent 服务启动命令。
+`uv run aegis-sql` 通过 `__init__.py::main()` 启动 Uvicorn，并使用工厂模式加载 `aegis_sql.api.app:create_app`。默认监听 `127.0.0.1:8000`；服务启动前要求配置 `LLM_API_KEY` 并成功打开 PostgreSQL 连接池。当前 `GET /health` 是存活检查，不代表已实现查询或审批 API。
 
 ## 6. 测试与评测
 
@@ -197,7 +201,7 @@ GitHub Actions 对 Python 3.12 执行锁定依赖安装、Ruff 和 pytest。需�
 
 后续可按优先级逐步增加：
 
-1. **FastAPI 服务层**：应用 lifespan 统一管理 PostgreSQL Pool、Saver、Store 和 Graph；提供查询、任务状态、审批恢复接口。
+1. **FastAPI API 扩展**：应用入口、lifespan、共享 Graph / Memory 和 `GET /health` 已实现；下一步提供查询、任务状态与审批恢复接口。
 2. **SSE**：向客户端推送节点状态、Token 与最终结果。
 3. **可观测性**：将 LangGraph trace 接入 Langfuse。
 4. **前端**：Next.js 展示会话、SQL、结果、图表和 HITL 交互。
