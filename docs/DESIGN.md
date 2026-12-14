@@ -200,7 +200,8 @@ POST 查询接口创建当前服务进程内的 asyncio 后台任务并立即返
 - `src/components/workbench.tsx`：查询输入、会话列表、Thread 恢复和 SSE 生命周期。
 - `src/components/approval-panel.tsx`：显示后端提供的待审批 SQL，并只提交 approval_id 与 approve / reject 决策。
 - `src/components/progress-panel.tsx`：展示 Graph 节点级事件。
-- `src/components/result-panel.tsx`：展示 SQL 结果表格、摘要和可选图表配置 JSON。
+- `src/components/result-panel.tsx`：展示 SQL 结果表格、摘要、ECharts 图表和可选图表配置 JSON。
+- `src/components/chart-view.tsx`：按需加载 ECharts，渲染后端图表配置并管理图表实例生命周期。
 - `src/lib/api.ts`：封装查询提交、状态读取和审批 API；`workbench-utils.mjs` 提供事件展示逻辑与 Node 内置测试。
 
 浏览器只访问 Next.js 同源的 `/api/*`。`next.config.ts` 使用 Rewrite 将请求（包括 SSE）转发到 `AEGIS_API_BASE_URL`，默认是 `http://127.0.0.1:8000`，因此开发环境不需要额外开放 FastAPI CORS。工作台通过 `GET /api/v1/databases` 获取数据库 ID；后端扫描 `AEGIS_DATA_DIR/minidev/MINIDEV/dev_databases/` 下符合命名规则且存在同名 `.sqlite` 文件的目录，包含 BIRD 与自定义 SQLite 数据库。目录不存在时返回空列表，不会打开或修改数据库内容；前端用下拉框选择数据库，加载失败时提供错误提示和重试。
