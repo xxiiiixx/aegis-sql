@@ -319,13 +319,6 @@ def test_get_query_rejects_invalid_thread_id(monkeypatch, tmp_path):
 
 
 
-def _wait_for_job_cleanup(app, thread_id):
-    deadline = time.monotonic() + 2
-    while thread_id in app.state.query_jobs and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert thread_id not in app.state.query_jobs
-
-
 def test_sse_replays_query_events_and_resumes_after_last_event_id(monkeypatch, tmp_path):
     _add_database(tmp_path)
     graph = StubGraph(
