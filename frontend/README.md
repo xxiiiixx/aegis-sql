@@ -15,13 +15,13 @@ From this directory:
 
 ```bash
 cp .env.example .env.local
-npm install
+npm ci
 npm run dev
 ```
 
 Open [http://127.0.0.1:3000](http://127.0.0.1:3000).
 
-The npm install step creates `package-lock.json`; commit that generated lockfile before treating the frontend dependency set as reproducible. The repository's collaboration rules require a developer to run dependency installation locally rather than having an agent install packages.
+The repository commits `package-lock.json`; use `npm ci` to install the exact locked dependency set.
 
 If FastAPI is not listening on the default address, set `AEGIS_API_BASE_URL` in `.env.local`. Next.js rewrites `/api/*` and `/health` to that server, including the SSE response, so the browser only talks to the same origin.
 
