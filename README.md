@@ -145,6 +145,14 @@ uv run ruff check .
 uv run pytest -q
 ~~~
 
+HITL 端到端测试位于 `tests/test_api_hitl_e2e.py`：使用真实编译的 LangGraph、Mock LLM、MemorySaver 和临时 SQLite 数据库，不需要真实 LLM API、PostgreSQL 或 BIRD 数据。可单独运行：
+
+~~~bash
+uv run pytest -q tests/test_api_hitl_e2e.py
+~~~
+
+该测试通过 HTTP 提交 DELETE，分别验证批准后 SQLite 行被真实删除、拒绝后数据保持不变，并检查批准恢复会重新经过 Guard。
+
 运行一轮 BIRD 评测（需要数据集、PostgreSQL 和 LLM 配置）：
 
 ~~~bash
