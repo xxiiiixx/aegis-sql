@@ -22,7 +22,7 @@ AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究�
 | HITL | 图内 interrupt()；写操作审批绑定 SQL / db_id，批准后回 Guard 复核 | 没有 FastAPI resume 接口或 UI；BIRD 与危险操作始终拒绝 |
 | Insight | LLM 生成文字摘要；按结果形状生成简单 ECharts 柱状图配置 | 没有前端负责渲染 |
 | 持久化 | open_memory() 封装共享 PostgreSQL 连接池、AsyncPostgresSaver 与 AsyncPostgresStore | 已由 FastAPI lifespan 在进程级统一管理 |
-| Web 服务入口 | FastAPI create_app()、lifespan、共享 LLM / Graph 初始化、GET /health | 启动要求 LLM_API_KEY 与 PostgreSQL 可用；目前没有查询、任务、SSE 或审批路由 |
+| Web 服务入口 | FastAPI create_app()、lifespan、共享 LLM / Graph 初始化、GET /health、POST /api/v1/query、GET /api/v1/query/{thread_id} | 启动要求 LLM_API_KEY 与 PostgreSQL 可用；查询与 Checkpointer 状态路由已实现，SSE 和审批 HTTP 路由尚未实现 |
 | 评测 | BIRD EX 跑批、Schema Recall 脚本、G0–G3 配置 | 评测结果需结合配置、样本和运行方差解释 |
 | 前端 | 尚未实现 | Next.js 工作台与交互尚未实现 |
 
@@ -33,7 +33,7 @@ AegisSQL 是一个以 BIRD Mini-Dev 为主要实验基准的 Text-to-SQL 研究�
 ~~~text
 src/aegis_sql/
 ├── api/
-│   └── app.py                # FastAPI app factory、lifespan 与健康检查
+│   └── app.py                # FastAPI app factory、lifespan、查询与状态路由
 ├── config.py                 # 统一运行配置
 ├── graph/
 │   ├── builder.py             # build_graph()：唯一主图编译入口
@@ -171,7 +171,18 @@ SQL_WRITE_ENABLED_DB_IDS=customer_db,inventory_db
 
 配置统一从 config.py::get_settings() 读取。Embedding Key 默认空字符串；配置不齐时不启用向量 Embedding。
 
-`uv run aegis-sql` 通过 `__init__.py::main()` 启动 Uvicorn，并使用工厂模式加载 `aegis_sql.api.app:create_app`。默认监听 `127.0.0.1:8000`；服务启动前要求配置 `LLM_API_KEY` 并成功打开 PostgreSQL 连接池。当前 `GET /health` 是存活检查，不代表已实现查询或审批 API。
+`uv run aegis-sql` 通过 `__init__.py::main()` 启动 Uvicorn，并使用工厂模式加载 `aegis_sql.api.app:create_app`。默认监听 `127.0.0.1:8000`；服务启动前要求配置 `LLM_API_KEY` 并成功打开 PostgreSQL 连接池。当前还提供同步 `POST /api/v1/query` 和持久化状态查询 `GET /api/v1/query/{thread_id}`。每次提交由服务端生成独立 UUID thread_id，调用现有 LangGraph；状态读取通过 Checkpointer 的 `aget_state()` 完成。写操作触发 interrupt 时返回 `awaiting_approval` 与待审批信息，但本阶段不提供 HTTP 批准/恢复接口。服务默认监听回环地址且没有身份认证，不应直接暴露到不可信网络。
+
+### 5.1 HTTP API
+
+| Method | Path | 行为 |
+|---|---|---|
+| POST | `/api/v1/query` | 校验 db_id 与数据库文件，创建独立 thread_id，同步调用 `graph.ainvoke()`，返回 SQL、执行结果、摘要和状态 |
+| GET | `/api/v1/query/{thread_id}` | 通过 Checkpointer 读取状态；执行中返回 `running`，图内审批中断返回 `awaiting_approval` |
+
+请求字段为 `db_id`、`question` 和可选 `evidence`。请求模型拒绝额外字段，调用方不能传入或伪造 AgentState / HITL 审批状态。未知数据库返回 404，非法输入返回 422，图执行异常返回通用 502。
+
+当前 POST 在 HTTP 请求内等待图执行完成；GET 可在运行期间读取最近一次持久化快照，但本阶段没有任务队列、SSE、HTTP 审批恢复或身份认证。服务默认只监听 `127.0.0.1`。
 
 ## 6. 测试与评测
 
