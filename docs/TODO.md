@@ -1,6 +1,6 @@
 # AegisSQL 开发任务清单
 
-> 更新：2026-12-13。这里只维护**尚未完成的工作**和近期优先级；已完成阶段的实现细节与实验数字分别放在 DESIGN 和 experiments 文档中。
+> 更新：2026-12-14。这里只维护**尚未完成的工作**和近期优先级；已完成阶段的实现细节与实验数字分别放在 DESIGN 和 experiments 文档中。
 
 ## 当前状态
 
@@ -10,6 +10,7 @@
 - [x] LangGraph：SQL Worker、Selector、Guard、Reflection、Insight
 - [x] 图内 HITL interrupt() / Command(resume=...) 原语（尚无 Web 审批 API）
 - [x] PostgreSQL Checkpointer / Store 生命周期封装
+- [x] FastAPI 应用工厂、lifespan、共享 Graph / Memory 初始化与 GET /health
 - [x] BIRD EX 与 Schema Recall 评测脚本
 - [x] SQLite Authorizer：查询执行入口默认拒绝非读取操作（PR #3）
 - [x] Embedding API Key 默认值改为空字符串（PR #2）
@@ -30,13 +31,13 @@
 ## P1：测试与安全闭环
 
 - [x] **HITL 安全语义**：SELECT 直接只读执行；INSERT / UPDATE / DELETE 与普通表 CREATE / DROP / ALTER 仅在 SQL_WRITE_ENABLED_DB_IDS 白名单中的非 BIRD 数据库进入审批；批准后回 Guard 复核 SQL 与 db_id，再由独立事务执行器执行。BIRD、ATTACH / DETACH / PRAGMA、临时表及未支持 DDL 始终拒绝。
-- [ ] **HITL 服务接入**：FastAPI 尚未实现。后续 API 必须绑定 task/thread、db_id、待审 SQL 和 approval_id；恢复时只接受明确的批准/拒绝结果，禁止客户端直接更新图状态，并继续经过 Guard 与 SQLite Authorizer。
+- [ ] **HITL 服务接入**：审批 HTTP API 尚未实现。后续 API 必须绑定 task/thread、db_id、待审 SQL 和 approval_id；恢复时只接受明确的批准/拒绝结果，禁止客户端直接更新图状态，并继续经过 Guard 与 SQLite Authorizer。
 - [ ] **集成测试分层**：将不依赖 BIRD / PostgreSQL 的纯单元测试从模块级 skipif 中拆出；为 PostgreSQL + pgvector 和 BIRD 数据分别建立独立集成测试任务。
 - [ ] **端到端图测试**：使用 Mock LLM 覆盖生成 → Guard → 执行 → Reflection → 成功，以及 interrupt → resume 的完整路径。
 
 ## P2：服务与产品化（等核心逻辑稳定后）
 
-- [ ] FastAPI 应用入口与 lifespan：统一创建/关闭连接池、Checkpointer、Store 和 Graph。
+- [x] FastAPI 应用入口与 lifespan：统一创建/关闭连接池、Checkpointer、Store 和 Graph；提供 GET /health。
 - [ ] 查询 API、任务状态 API 与 SSE 事件协议。
 - [ ] 审批详情、批准/拒绝与 Graph resume API。
 - [ ] Langfuse Trace 接入。

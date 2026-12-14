@@ -2,7 +2,7 @@
 
 AegisSQL 是一个基于 LangGraph 的 Text-to-SQL 研究原型：将自然语言问题转换为 SQLite SQL，并通过 Schema 检索、SQL 安全检查、只读查询或审批写入和错误自愈生成结果摘要。当前主要以 BIRD Mini-Dev 作为开发与评测数据集，BIRD 数据库始终只读。
 
-> **项目状态：研究原型，尚不是可直接部署的 Web 产品。** 当前有 LangGraph Agent、RAG、SQLite MCP 工具、PostgreSQL 记忆封装和评测脚本；FastAPI HTTP API、SSE 服务、审批 API 和前端尚未实现。
+> **项目状态：研究原型，尚不是可直接部署的 Web 产品。** 当前有 LangGraph Agent、RAG、SQLite MCP 工具、PostgreSQL 记忆封装和评测脚本；FastAPI 应用入口、资源生命周期管理和 `GET /health` 已实现，查询 API、SSE、审批 API 和前端尚未实现。
 
 ## 已实现能力
 
@@ -13,6 +13,7 @@ AegisSQL 是一个基于 LangGraph 的 Text-to-SQL 研究原型：将自然语�
 - **Graph-level HITL**：LangGraph interrupt() / Command(resume=...) 节点机制已存在，但目前没有 HTTP API 或 UI 来承接用户审批。
 - **Evaluation**：BIRD Mini-Dev EX 跑批和 Schema Recall 评测脚本。
 - **Persistence**：open_memory() 封装 PostgreSQL Checkpointer 与 Store；是否启用向量索引取决于 Embedding 配置。
+- **Service Bootstrap**：FastAPI lifespan 在进程启动时创建共享 LLM、PostgreSQL Checkpointer / Store 和 LangGraph，退出时关闭连接池；`GET /health` 提供存活检查。
 
 ## 当前架构
 
@@ -32,7 +33,7 @@ flowchart TD
     Guard -->|危险 / 未授权| End
     Execute -->|执行错误| Reflect["Reflection"]
     Reflect --> Guard
-    Execute -->|成功且非空| Insight["Insight + 可选 ECharts 配置"]
+    Execute -->|成功（包括空结果）| Insight["Insight + 可选 ECharts 配置"]
     Insight --> End
 ~~~
 
@@ -53,6 +54,8 @@ aegis-sql/
 │   ├── eval_runner.py            # BIRD Mini-Dev SQL 执行准确率评测
 │   └── recall_eval.py            # Schema Recall 评测
 ├── src/aegis_sql/
+│   ├── api/
+│   │   └── app.py                # FastAPI app factory、lifespan 与健康检查
 │   ├── config.py                 # Pydantic Settings 配置入口
 │   ├── graph/                    # LangGraph 状态、节点、路由与子图
 │   ├── guardrails/               # SQLGlot AST 检查
@@ -99,6 +102,18 @@ BIRD Mini-Dev 数据不随仓库分发。评测前需准备以下文件：
 
 ## 常用命令
 
+启动 API 服务（需要可用的 PostgreSQL，以及已配置的 `LLM_API_KEY`）：
+
+~~~bash
+uv run aegis-sql
+~~~
+
+服务默认监听 `127.0.0.1:8000`，健康检查：
+
+~~~bash
+curl http://127.0.0.1:8000/health
+~~~
+
 运行静态检查和单元测试：
 
 ~~~bash
@@ -125,7 +140,7 @@ MCP Server 使用 stdio 传输，可由兼容的 MCP Host 启动：
 uv run python -m aegis_sql.mcp_server.sqlite_server
 ~~~
 
-**目前没有 uv run aegis-sql 的 Agent/API 启动入口**：项目脚本仍是初始化占位函数。FastAPI 依赖虽然已声明，但应用、路由和服务生命周期尚未落地。
+`uv run aegis-sql` 现在会启动 FastAPI 服务。当前只提供存活检查 `GET /health`；查询、任务状态、SSE 和 HITL 审批路由仍未实现。服务启动时要求配置 `LLM_API_KEY` 并能够连接 PostgreSQL。
 
 ## 安全边界
 
